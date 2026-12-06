@@ -10,6 +10,9 @@
 #include <kwin/input_event.h>
 
 #include <QPointF>
+#include <QSet>
+#include <QString>
+#include <QTimer>
 #include <chrono>
 
 namespace KWin
@@ -20,17 +23,29 @@ struct GestureSettings
     bool enableThreeFingerFlow = true;
     GestureAction overviewSecondUpAction = GestureAction::NativeGrid1to1;
     GestureAction threeFingerDownAction = GestureAction::ShowDesktop;
-    int singleDesktopHorizontalMode = 0;
+    int singleDesktopHorizontalMode = 1; // 0=Native, 1=Next/Prev Window, 2=Live Alt+Tab
 
     bool enableFourFingerGestures = true;
     GestureAction fourFingerUpAction = GestureAction::MaximizeWindow;
     GestureAction fourFingerDownAction = GestureAction::RestoreOrMinimize;
     GestureAction fourFingerLeftAction = GestureAction::QuickTileLeft;
     GestureAction fourFingerRightAction = GestureAction::QuickTileRight;
+    int fourFingerVerticalMode = 0;   // 0=Custom Up/Down, 1=Live Volume Slider, 2=Live Brightness Slider
+    int fourFingerHorizontalMode = 0; // 0=Custom Left/Right, 1=Live Alt+Tab, 2=Switch Tabs
+
+    bool enableHoldGesture = true;
+    int holdFingers = 3;
+    int holdDurationMs = 450;
+    GestureAction holdAction = GestureAction::KRunner;
 
     bool enablePinchGestures = true;
     GestureAction threeFingerPinchInAction = GestureAction::NativeOverview1to1;
     GestureAction threeFingerPinchOutAction = GestureAction::ShowDesktop;
+
+    bool enableAppRules = true;
+    int appRuleFingers = 4;
+    AppRuleMode appRuleHorizontalMode = AppRuleMode::SwitchTabs;
+    QSet<QString> appRuleClasses;
 
     bool axisLockEnabled = true;
     qreal axisLockThreshold = 6.0;
@@ -38,6 +53,7 @@ struct GestureSettings
     qreal horizontalSensitivity = 1.15;
     qreal customSwipeThreshold = 65.0;
     qreal pinchThreshold = 0.22;
+    qreal sliderStepDistance = 24.0;
     bool invertVertical = false;
     bool invertHorizontal = false;
 };
@@ -60,6 +76,10 @@ public:
     bool pinchGestureEnd(PointerPinchGestureEndEvent *event) override;
     bool pinchGestureCancelled(PointerPinchGestureCancelEvent *event) override;
 
+    bool holdGestureBegin(PointerHoldGestureBeginEvent *event) override;
+    bool holdGestureEnd(PointerHoldGestureEndEvent *event) override;
+    bool holdGestureCancelled(PointerHoldGestureCancelEvent *event) override;
+
 private:
     enum class SwipeState {
         Idle,
@@ -67,6 +87,10 @@ private:
         Buffering,
         ForwardNative,
         CustomAction,
+        LiveAltTab,
+        LiveVolume,
+        LiveBrightness,
+        LiveTabSwitch,
     };
 
     enum class PinchState {
@@ -102,12 +126,23 @@ private:
     bool isOverviewActive() const;
     bool isShowingDesktop() const;
     uint virtualDesktopCount() const;
+    bool activeWindowMatchesAppRule() const;
 
     void executeAction(GestureAction action);
     void invokeKWinShortcut(const QString &actionName);
     void invokeAppLauncher();
     void invokeKRunner();
 
+    // Keyboard & Live Gesture helpers
+    void sendKey(uint32_t linuxKeyCode, bool pressed);
+    void sendKeyCombo(uint32_t modifier1, uint32_t modifier2, uint32_t key);
+    void beginLiveAltTab(bool forward);
+    void stepLiveAltTab(bool forward);
+    void endLiveAltTab(bool cancel);
+    void adjustVolumeStep(int deltaPercent);
+    void adjustBrightnessStep(int deltaPercent);
+
+    void cancelHoldTimer();
     void resetSwipeState();
     void resetPinchState();
 
@@ -122,6 +157,8 @@ private:
     bool m_forwardInvert = false;
     qreal m_forwardSensitivity = 1.0;
     QPointF m_accumDelta;
+    qreal m_sliderAccum = 0.0;
+    bool m_liveAltTabActive = false;
     std::chrono::microseconds m_swipeBeginTime{0};
     GestureAction m_pendingSwipeAction = GestureAction::None;
     bool m_customSwipeTriggered = false;
@@ -133,6 +170,11 @@ private:
     std::chrono::microseconds m_pinchBeginTime{0};
     GestureAction m_pendingPinchAction = GestureAction::None;
     bool m_customPinchTriggered = false;
+
+    // Hold gesture tracking
+    QTimer m_holdTimer;
+    bool m_holdTracking = false;
+    bool m_holdTriggered = false;
 };
 
 } // namespace KWin

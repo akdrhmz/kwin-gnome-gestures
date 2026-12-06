@@ -25,6 +25,24 @@ enum class GestureAction : int {
     PrevWindow = 14,
     CloseWindow = 15,
     KRunner = 16,
+    LiveTaskSwitcher = 17,
+    LiveVolumeSlider = 18,
+    LiveBrightnessSlider = 19,
+    SwitchTabNext = 20,
+    SwitchTabPrev = 21,
+    NavigateBack = 22,
+    NavigateForward = 23,
+};
+
+enum class AppRuleMode : int {
+    Disabled = 0,
+    SwitchTabs = 1,
+    BackForward = 2,
+};
+
+enum class TilingLayoutMode : int {
+    MasterStack = 0,
+    HorizontalStrip = 1,
 };
 
 } // namespace KWin

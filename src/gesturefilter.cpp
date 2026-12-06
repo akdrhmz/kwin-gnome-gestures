@@ -5,6 +5,7 @@
 #include "gesturefilter.h"
 
 #include <kwin/effect/effecthandler.h>
+#include <kwin/keyboard_input.h>
 #include <kwin/virtualdesktops.h>
 #include <kwin/window.h>
 #include <kwin/workspace.h>
@@ -12,28 +13,69 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
+#include <QProcess>
 #include <QScopedValueRollback>
 
+#include <linux/input-event-codes.h>
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace KWin
 {
 
+namespace
+{
+
+std::chrono::microseconds nowMicros()
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch());
+}
+
+} // namespace
+
 GnomeGesturesFilter::GnomeGesturesFilter()
     : InputEventFilter(InputFilterOrder::TabBox)
 {
+    m_holdTimer.setSingleShot(true);
+    QObject::connect(&m_holdTimer, &QTimer::timeout, [this]() {
+        if (!m_holdTracking || m_holdTriggered) {
+            return;
+        }
+        m_holdTriggered = true;
+        if (m_settings.holdAction != GestureAction::None) {
+            executeAction(m_settings.holdAction);
+        }
+    });
 }
 
-GnomeGesturesFilter::~GnomeGesturesFilter() = default;
+GnomeGesturesFilter::~GnomeGesturesFilter()
+{
+    cancelHoldTimer();
+    if (m_liveAltTabActive) {
+        endLiveAltTab(true);
+    }
+}
 
 void GnomeGesturesFilter::setSettings(const GestureSettings &settings)
 {
     m_settings = settings;
 }
 
+void GnomeGesturesFilter::cancelHoldTimer()
+{
+    m_holdTimer.stop();
+    m_holdTracking = false;
+    m_holdTriggered = false;
+}
+
 void GnomeGesturesFilter::resetSwipeState()
 {
+    if (m_liveAltTabActive) {
+        endLiveAltTab(true);
+    }
     m_swipeState = SwipeState::Idle;
     m_origSwipeFingers = 0;
     m_forwardedSwipeFingers = 0;
@@ -41,6 +83,7 @@ void GnomeGesturesFilter::resetSwipeState()
     m_forwardInvert = false;
     m_forwardSensitivity = 1.0;
     m_accumDelta = QPointF(0.0, 0.0);
+    m_sliderAccum = 0.0;
     m_swipeBeginTime = std::chrono::microseconds{0};
     m_pendingSwipeAction = GestureAction::None;
     m_customSwipeTriggered = false;
@@ -58,14 +101,10 @@ void GnomeGesturesFilter::resetPinchState()
 
 bool GnomeGesturesFilter::isOverviewActive() const
 {
-    if (!effects) {
+    if (!effects || !effects->hasActiveFullScreenEffect()) {
         return false;
     }
-    if (!effects->hasActiveFullScreenEffect()) {
-        return false;
-    }
-    const QStringList active = effects->activeEffects();
-    return active.contains(QStringLiteral("overview"));
+    return effects->activeEffects().contains(QStringLiteral("overview"));
 }
 
 bool GnomeGesturesFilter::isShowingDesktop() const
@@ -82,6 +121,37 @@ uint GnomeGesturesFilter::virtualDesktopCount() const
         return vdm->count();
     }
     return 1;
+}
+
+bool GnomeGesturesFilter::activeWindowMatchesAppRule() const
+{
+    if (!m_settings.enableAppRules || m_settings.appRuleHorizontalMode == AppRuleMode::Disabled) {
+        return false;
+    }
+    if (isOverviewActive()) {
+        return false;
+    }
+    auto *ws = workspace();
+    if (!ws) {
+        return false;
+    }
+    Window *w = ws->activeWindow();
+    if (!w || w->isDesktop() || w->isDock()) {
+        return false;
+    }
+    const QString cls = w->resourceClass().trimmed().toLower();
+    if (cls.isEmpty()) {
+        return false;
+    }
+    if (m_settings.appRuleClasses.contains(cls)) {
+        return true;
+    }
+    for (const QString &pattern : m_settings.appRuleClasses) {
+        if (!pattern.isEmpty() && cls.contains(pattern)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 QPointF GnomeGesturesFilter::transformSwipeDelta(const QPointF &delta) const
@@ -191,6 +261,120 @@ void GnomeGesturesFilter::forwardPinchCancel(std::chrono::microseconds time)
     in->processFilters(&InputEventFilter::pinchGestureCancelled, &ev);
 }
 
+void GnomeGesturesFilter::sendKey(uint32_t linuxKeyCode, bool pressed)
+{
+    auto *in = input();
+    if (!in || !in->keyboard()) {
+        return;
+    }
+    in->keyboard()->processKey(
+        linuxKeyCode,
+        pressed ? KeyboardKeyState::Pressed : KeyboardKeyState::Released,
+        nowMicros());
+}
+
+void GnomeGesturesFilter::sendKeyCombo(uint32_t modifier1, uint32_t modifier2, uint32_t key)
+{
+    if (modifier1 != 0) {
+        sendKey(modifier1, true);
+    }
+    if (modifier2 != 0) {
+        sendKey(modifier2, true);
+    }
+    sendKey(key, true);
+    sendKey(key, false);
+    if (modifier2 != 0) {
+        sendKey(modifier2, false);
+    }
+    if (modifier1 != 0) {
+        sendKey(modifier1, false);
+    }
+}
+
+void GnomeGesturesFilter::beginLiveAltTab(bool forward)
+{
+    if (m_liveAltTabActive) {
+        return;
+    }
+    m_liveAltTabActive = true;
+    sendKey(KEY_LEFTALT, true);
+    if (!forward) {
+        sendKey(KEY_LEFTSHIFT, true);
+    }
+    sendKey(KEY_TAB, true);
+    sendKey(KEY_TAB, false);
+    if (!forward) {
+        sendKey(KEY_LEFTSHIFT, false);
+    }
+}
+
+void GnomeGesturesFilter::stepLiveAltTab(bool forward)
+{
+    if (!m_liveAltTabActive) {
+        beginLiveAltTab(forward);
+        return;
+    }
+    if (!forward) {
+        sendKey(KEY_LEFTSHIFT, true);
+    }
+    sendKey(KEY_TAB, true);
+    sendKey(KEY_TAB, false);
+    if (!forward) {
+        sendKey(KEY_LEFTSHIFT, false);
+    }
+}
+
+void GnomeGesturesFilter::endLiveAltTab(bool cancel)
+{
+    if (!m_liveAltTabActive) {
+        return;
+    }
+    if (cancel) {
+        sendKey(KEY_ESC, true);
+        sendKey(KEY_ESC, false);
+    }
+    sendKey(KEY_LEFTALT, false);
+    m_liveAltTabActive = false;
+}
+
+void GnomeGesturesFilter::adjustVolumeStep(int deltaPercent)
+{
+    const QString sign = (deltaPercent >= 0) ? QStringLiteral("+") : QStringLiteral("-");
+    const int mag = std::abs(deltaPercent);
+    const QString cmd = QStringLiteral(
+        "if command -v wpctl >/dev/null 2>&1; then "
+        "  wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ %1%%%2; "
+        "  vol=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null | awk '{printf \"%%d\", $2*100+0.5}'); "
+        "elif command -v pactl >/dev/null 2>&1; then "
+        "  pactl set-sink-volume @DEFAULT_SINK@ %2%1%%; "
+        "  vol=$(pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | grep -oE '[0-9]+%%' | head -n1 | tr -d '%%'); "
+        "fi; "
+        "if [ -n \"$vol\" ] && command -v busctl >/dev/null 2>&1; then "
+        "  busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService audioVolumeChanged ii \"$vol\" 100 >/dev/null 2>&1 || "
+        "  busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService volumeChanged i \"$vol\" >/dev/null 2>&1 || true; "
+        "fi")
+                            .arg(mag)
+                            .arg(sign);
+    QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd});
+}
+
+void GnomeGesturesFilter::adjustBrightnessStep(int deltaPercent)
+{
+    const QString sign = (deltaPercent >= 0) ? QStringLiteral("+") : QStringLiteral("-");
+    const int mag = std::abs(deltaPercent);
+    const QString cmd = QStringLiteral(
+        "if command -v brightnessctl >/dev/null 2>&1; then "
+        "  if [ '%2' = '+' ]; then brightnessctl -q set %1%%+; else brightnessctl -q set %1%%-; fi; "
+        "  pct=$(brightnessctl -m 2>/dev/null | awk -F, '{gsub(/%%/, \"\", $4); print $4}'); "
+        "  if [ -n \"$pct\" ] && command -v busctl >/dev/null 2>&1; then "
+        "    busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService brightnessChanged i \"$pct\" >/dev/null 2>&1 || true; "
+        "  fi; "
+        "fi")
+                            .arg(mag)
+                            .arg(sign);
+    QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd});
+}
+
 void GnomeGesturesFilter::beginNativeSwipeForward(int targetFingers, Axis lockedAxis, bool invertDir, qreal sensitivity, std::chrono::microseconds updateTime)
 {
     m_swipeState = SwipeState::ForwardNative;
@@ -209,11 +393,12 @@ bool GnomeGesturesFilter::swipeGestureBegin(PointerSwipeGestureBeginEvent *event
         return false;
     }
 
+    cancelHoldTimer();
     resetSwipeState();
 
     const int fingers = event->fingerCount;
-    const bool interceptThree = (fingers == 3 && m_settings.enableThreeFingerFlow);
-    const bool interceptFour = (fingers == 4 && m_settings.enableFourFingerGestures);
+    const bool interceptThree = (fingers == 3 && (m_settings.enableThreeFingerFlow || (m_settings.enableAppRules && m_settings.appRuleFingers == 3)));
+    const bool interceptFour = (fingers == 4 && (m_settings.enableFourFingerGestures || (m_settings.enableAppRules && m_settings.appRuleFingers == 4)));
 
     if (!interceptThree && !interceptFour) {
         m_swipeState = SwipeState::Passthrough;
@@ -231,16 +416,43 @@ void GnomeGesturesFilter::resolveBufferedSwipe(std::chrono::microseconds time)
     const qreal absX = std::abs(m_accumDelta.x());
     const qreal absY = std::abs(m_accumDelta.y());
     const bool isHorizontal = (absX >= absY);
+    const bool isRight = m_settings.invertHorizontal ? (m_accumDelta.x() < 0.0) : (m_accumDelta.x() > 0.0);
+    const bool isUp = m_settings.invertVertical ? (m_accumDelta.y() > 0.0) : (m_accumDelta.y() < 0.0);
+
+    // Per-application horizontal override (e.g. browser/editor tab switching or back/forward)
+    if (isHorizontal && m_origSwipeFingers == m_settings.appRuleFingers && activeWindowMatchesAppRule()) {
+        if (m_settings.appRuleHorizontalMode == AppRuleMode::SwitchTabs) {
+            m_swipeState = SwipeState::LiveTabSwitch;
+            m_lockedAxis = Axis::Horizontal;
+            m_sliderAccum = m_settings.invertHorizontal ? -m_accumDelta.x() : m_accumDelta.x();
+            return;
+        }
+        if (m_settings.appRuleHorizontalMode == AppRuleMode::BackForward) {
+            m_swipeState = SwipeState::CustomAction;
+            m_lockedAxis = Axis::Horizontal;
+            m_pendingSwipeAction = isRight ? GestureAction::NavigateForward : GestureAction::NavigateBack;
+            return;
+        }
+    }
 
     if (m_origSwipeFingers == 3) {
+        if (!m_settings.enableThreeFingerFlow) {
+            beginNativeSwipeForward(3, isHorizontal ? Axis::Horizontal : Axis::Vertical, false, 1.0, time);
+            return;
+        }
+
         if (isHorizontal) {
             if (virtualDesktopCount() > 1 || m_settings.singleDesktopHorizontalMode == 0) {
-                // Native 1:1 virtual desktop switching (Slide effect)
                 beginNativeSwipeForward(3, Axis::Horizontal, m_settings.invertHorizontal, m_settings.horizontalSensitivity, time);
                 return;
             }
-            // Single virtual desktop fallback: switch windows
-            const bool isRight = m_settings.invertHorizontal ? (m_accumDelta.x() < 0.0) : (m_accumDelta.x() > 0.0);
+            if (m_settings.singleDesktopHorizontalMode == 2) {
+                m_swipeState = SwipeState::LiveAltTab;
+                m_lockedAxis = Axis::Horizontal;
+                m_sliderAccum = 0.0;
+                beginLiveAltTab(isRight);
+                return;
+            }
             m_swipeState = SwipeState::CustomAction;
             m_lockedAxis = Axis::Horizontal;
             m_pendingSwipeAction = isRight ? GestureAction::NextWindow : GestureAction::PrevWindow;
@@ -248,10 +460,8 @@ void GnomeGesturesFilter::resolveBufferedSwipe(std::chrono::microseconds time)
         }
 
         // 3-finger vertical: GNOME 1:1 Overview / Grid / AppLauncher / ShowDesktop flow
-        const bool isUp = m_settings.invertVertical ? (m_accumDelta.y() > 0.0) : (m_accumDelta.y() < 0.0);
         const bool overviewOpen = isOverviewActive();
 
-        // If showing desktop is currently active, swiping up restores windows smoothly
         if (isUp && !overviewOpen && isShowingDesktop()) {
             m_swipeState = SwipeState::CustomAction;
             m_lockedAxis = Axis::Vertical;
@@ -260,19 +470,16 @@ void GnomeGesturesFilter::resolveBufferedSwipe(std::chrono::microseconds time)
         }
 
         if (isUp && !overviewOpen) {
-            // Normal desktop -> 3-finger swipe up -> Native 1:1 Overview (mapped to KWin's 4-finger gesture)
             beginNativeSwipeForward(4, Axis::Vertical, m_settings.invertVertical, m_settings.verticalSensitivity, time);
             return;
         }
 
         if (!isUp && overviewOpen) {
-            // Overview / Grid open -> 3-finger swipe down -> Native 1:1 close / step back
             beginNativeSwipeForward(4, Axis::Vertical, m_settings.invertVertical, m_settings.verticalSensitivity, time);
             return;
         }
 
         if (isUp && overviewOpen) {
-            // Overview open -> 3-finger swipe up again -> Grid View (1:1) or App Launcher
             if (m_settings.overviewSecondUpAction == GestureAction::NativeGrid1to1
                 || m_settings.overviewSecondUpAction == GestureAction::NativeOverview1to1) {
                 beginNativeSwipeForward(4, Axis::Vertical, m_settings.invertVertical, m_settings.verticalSensitivity, time);
@@ -284,7 +491,6 @@ void GnomeGesturesFilter::resolveBufferedSwipe(std::chrono::microseconds time)
             return;
         }
 
-        // Normal desktop -> 3-finger swipe down
         if (m_settings.threeFingerDownAction == GestureAction::NativeGrid1to1
             || m_settings.threeFingerDownAction == GestureAction::NativeOverview1to1) {
             beginNativeSwipeForward(4, Axis::Vertical, m_settings.invertVertical, m_settings.verticalSensitivity, time);
@@ -298,21 +504,68 @@ void GnomeGesturesFilter::resolveBufferedSwipe(std::chrono::microseconds time)
 
     // 4-finger swipe handling
     if (m_origSwipeFingers == 4) {
-        GestureAction action = GestureAction::None;
-        Axis axis = isHorizontal ? Axis::Horizontal : Axis::Vertical;
-
-        if (isHorizontal) {
-            const bool isRight = m_settings.invertHorizontal ? (m_accumDelta.x() < 0.0) : (m_accumDelta.x() > 0.0);
-            action = isRight ? m_settings.fourFingerRightAction : m_settings.fourFingerLeftAction;
-        } else {
-            const bool isUp = m_settings.invertVertical ? (m_accumDelta.y() > 0.0) : (m_accumDelta.y() < 0.0);
-            action = isUp ? m_settings.fourFingerUpAction : m_settings.fourFingerDownAction;
+        if (!m_settings.enableFourFingerGestures) {
+            beginNativeSwipeForward(4, isHorizontal ? Axis::Horizontal : Axis::Vertical, false, 1.0, time);
+            return;
         }
+
+        if (!isHorizontal) {
+            if (m_settings.fourFingerVerticalMode == 1) {
+                m_swipeState = SwipeState::LiveVolume;
+                m_lockedAxis = Axis::Vertical;
+                m_sliderAccum = m_settings.invertVertical ? m_accumDelta.y() : -m_accumDelta.y();
+                return;
+            }
+            if (m_settings.fourFingerVerticalMode == 2) {
+                m_swipeState = SwipeState::LiveBrightness;
+                m_lockedAxis = Axis::Vertical;
+                m_sliderAccum = m_settings.invertVertical ? m_accumDelta.y() : -m_accumDelta.y();
+                return;
+            }
+        } else {
+            if (m_settings.fourFingerHorizontalMode == 1) {
+                m_swipeState = SwipeState::LiveAltTab;
+                m_lockedAxis = Axis::Horizontal;
+                m_sliderAccum = 0.0;
+                beginLiveAltTab(isRight);
+                return;
+            }
+            if (m_settings.fourFingerHorizontalMode == 2) {
+                m_swipeState = SwipeState::LiveTabSwitch;
+                m_lockedAxis = Axis::Horizontal;
+                m_sliderAccum = m_settings.invertHorizontal ? -m_accumDelta.x() : m_accumDelta.x();
+                return;
+            }
+        }
+
+        const GestureAction action = isHorizontal
+            ? (isRight ? m_settings.fourFingerRightAction : m_settings.fourFingerLeftAction)
+            : (isUp ? m_settings.fourFingerUpAction : m_settings.fourFingerDownAction);
+        const Axis axis = isHorizontal ? Axis::Horizontal : Axis::Vertical;
 
         if (action == GestureAction::NativeOverview1to1 || action == GestureAction::NativeGrid1to1) {
             const bool inv = isHorizontal ? m_settings.invertHorizontal : m_settings.invertVertical;
             const qreal sens = isHorizontal ? m_settings.horizontalSensitivity : m_settings.verticalSensitivity;
             beginNativeSwipeForward(4, axis, inv, sens, time);
+            return;
+        }
+        if (action == GestureAction::LiveTaskSwitcher) {
+            m_swipeState = SwipeState::LiveAltTab;
+            m_lockedAxis = Axis::Horizontal;
+            m_sliderAccum = 0.0;
+            beginLiveAltTab(isRight);
+            return;
+        }
+        if (action == GestureAction::LiveVolumeSlider) {
+            m_swipeState = SwipeState::LiveVolume;
+            m_lockedAxis = Axis::Vertical;
+            m_sliderAccum = m_settings.invertVertical ? m_accumDelta.y() : -m_accumDelta.y();
+            return;
+        }
+        if (action == GestureAction::LiveBrightnessSlider) {
+            m_swipeState = SwipeState::LiveBrightness;
+            m_lockedAxis = Axis::Vertical;
+            m_sliderAccum = m_settings.invertVertical ? m_accumDelta.y() : -m_accumDelta.y();
             return;
         }
 
@@ -346,6 +599,66 @@ bool GnomeGesturesFilter::swipeGestureUpdate(PointerSwipeGestureUpdateEvent *eve
         forwardSwipeUpdate(transformSwipeDelta(event->delta), event->time);
         return true;
 
+    case SwipeState::LiveAltTab: {
+        const qreal dx = m_settings.invertHorizontal ? -event->delta.x() : event->delta.x();
+        m_sliderAccum += dx;
+        const qreal step = std::max<qreal>(24.0, m_settings.sliderStepDistance * 1.6);
+        while (m_sliderAccum >= step) {
+            m_sliderAccum -= step;
+            stepLiveAltTab(true);
+        }
+        while (m_sliderAccum <= -step) {
+            m_sliderAccum += step;
+            stepLiveAltTab(false);
+        }
+        return true;
+    }
+
+    case SwipeState::LiveVolume: {
+        const qreal dy = m_settings.invertVertical ? event->delta.y() : -event->delta.y();
+        m_sliderAccum += dy;
+        const qreal step = std::max<qreal>(10.0, m_settings.sliderStepDistance);
+        while (m_sliderAccum >= step) {
+            m_sliderAccum -= step;
+            adjustVolumeStep(5);
+        }
+        while (m_sliderAccum <= -step) {
+            m_sliderAccum += step;
+            adjustVolumeStep(-5);
+        }
+        return true;
+    }
+
+    case SwipeState::LiveBrightness: {
+        const qreal dy = m_settings.invertVertical ? event->delta.y() : -event->delta.y();
+        m_sliderAccum += dy;
+        const qreal step = std::max<qreal>(10.0, m_settings.sliderStepDistance);
+        while (m_sliderAccum >= step) {
+            m_sliderAccum -= step;
+            adjustBrightnessStep(5);
+        }
+        while (m_sliderAccum <= -step) {
+            m_sliderAccum += step;
+            adjustBrightnessStep(-5);
+        }
+        return true;
+    }
+
+    case SwipeState::LiveTabSwitch: {
+        const qreal dx = m_settings.invertHorizontal ? -event->delta.x() : event->delta.x();
+        m_sliderAccum += dx;
+        const qreal step = std::max<qreal>(28.0, m_settings.sliderStepDistance * 1.8);
+        while (m_sliderAccum >= step) {
+            m_sliderAccum -= step;
+            executeAction(GestureAction::SwitchTabNext);
+        }
+        while (m_sliderAccum <= -step) {
+            m_sliderAccum += step;
+            executeAction(GestureAction::SwitchTabPrev);
+        }
+        return true;
+    }
+
     case SwipeState::CustomAction: {
         m_accumDelta += event->delta;
         if (!m_customSwipeTriggered && m_pendingSwipeAction != GestureAction::None) {
@@ -378,6 +691,8 @@ bool GnomeGesturesFilter::swipeGestureEnd(PointerSwipeGestureEndEvent *event)
 
     if (state == SwipeState::ForwardNative) {
         forwardSwipeEnd(event->time);
+    } else if (state == SwipeState::LiveAltTab) {
+        endLiveAltTab(false);
     }
 
     resetSwipeState();
@@ -398,6 +713,8 @@ bool GnomeGesturesFilter::swipeGestureCancelled(PointerSwipeGestureCancelEvent *
 
     if (state == SwipeState::ForwardNative) {
         forwardSwipeCancel(event->time);
+    } else if (state == SwipeState::LiveAltTab) {
+        endLiveAltTab(true);
     }
 
     resetSwipeState();
@@ -410,6 +727,7 @@ bool GnomeGesturesFilter::pinchGestureBegin(PointerPinchGestureBeginEvent *event
         return false;
     }
 
+    cancelHoldTimer();
     resetPinchState();
 
     if (!m_settings.enablePinchGestures || event->fingerCount != 3) {
@@ -432,7 +750,6 @@ void GnomeGesturesFilter::resolveBufferedPinch(qreal scale, qreal angleDelta, co
         : m_settings.threeFingerPinchOutAction;
 
     if (action == GestureAction::NativeOverview1to1 || action == GestureAction::NativeGrid1to1) {
-        // KWin's built-in Overview 1:1 pinch uses 4 fingers
         m_pinchState = PinchState::ForwardNative;
         forwardPinchBegin(4, m_pinchBeginTime);
         forwardPinchUpdate(scale, angleDelta, delta, time);
@@ -521,6 +838,41 @@ bool GnomeGesturesFilter::pinchGestureCancelled(PointerPinchGestureCancelEvent *
     return true;
 }
 
+bool GnomeGesturesFilter::holdGestureBegin(PointerHoldGestureBeginEvent *event)
+{
+    if (m_forwarding || !event) {
+        return false;
+    }
+    cancelHoldTimer();
+
+    if (!m_settings.enableHoldGesture || m_settings.holdAction == GestureAction::None) {
+        return false;
+    }
+    if (event->fingerCount != m_settings.holdFingers) {
+        return false;
+    }
+
+    m_holdTracking = true;
+    m_holdTriggered = false;
+    m_holdTimer.start(std::clamp(m_settings.holdDurationMs, 200, 1200));
+    return false; // Let apps still observe normal hold cancellation if user starts swiping
+}
+
+bool GnomeGesturesFilter::holdGestureEnd(PointerHoldGestureEndEvent *event)
+{
+    Q_UNUSED(event)
+    const bool consumed = m_holdTriggered;
+    cancelHoldTimer();
+    return consumed;
+}
+
+bool GnomeGesturesFilter::holdGestureCancelled(PointerHoldGestureCancelEvent *event)
+{
+    Q_UNUSED(event)
+    cancelHoldTimer();
+    return false;
+}
+
 void GnomeGesturesFilter::invokeKWinShortcut(const QString &actionName)
 {
     QDBusMessage msg = QDBusMessage::createMethodCall(
@@ -588,10 +940,8 @@ void GnomeGesturesFilter::executeAction(GestureAction action)
     case GestureAction::MaximizeWindow:
         if (ws) {
             Window *w = ws->activeWindow();
-            if (w && !w->isDesktop() && !w->isDock()) {
-                if (w->maximizeMode() != MaximizeFull) {
-                    ws->slotWindowMaximize();
-                }
+            if (w && !w->isDesktop() && !w->isDock() && w->maximizeMode() != MaximizeFull) {
+                ws->slotWindowMaximize();
             }
         }
         break;
@@ -669,6 +1019,34 @@ void GnomeGesturesFilter::executeAction(GestureAction action)
 
     case GestureAction::KRunner:
         invokeKRunner();
+        break;
+
+    case GestureAction::LiveTaskSwitcher:
+        invokeKWinShortcut(QStringLiteral("Walk Through Windows"));
+        break;
+
+    case GestureAction::LiveVolumeSlider:
+        adjustVolumeStep(5);
+        break;
+
+    case GestureAction::LiveBrightnessSlider:
+        adjustBrightnessStep(5);
+        break;
+
+    case GestureAction::SwitchTabNext:
+        sendKeyCombo(KEY_LEFTCTRL, 0, KEY_TAB);
+        break;
+
+    case GestureAction::SwitchTabPrev:
+        sendKeyCombo(KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_TAB);
+        break;
+
+    case GestureAction::NavigateBack:
+        sendKeyCombo(KEY_LEFTALT, 0, KEY_LEFT);
+        break;
+
+    case GestureAction::NavigateForward:
+        sendKeyCombo(KEY_LEFTALT, 0, KEY_RIGHT);
         break;
     }
 }

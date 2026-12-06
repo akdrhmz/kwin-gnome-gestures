@@ -1,8 +1,11 @@
 kconfig_add_kcfg_files(gnomegestures_KCFG_SRCS gnomegesturesconfig.kcfgc)
 
 set(gnome_gestures_SRCS
+    autotiler.cpp
+    dynamicworkspaces.cpp
     gesturefilter.cpp
     gnomegestures.cpp
+    springanimator.cpp
     ${gnomegestures_KCFG_SRCS}
 )
 
@@ -23,3 +26,4 @@ target_link_libraries(gnome_gestures
 )
 
 add_subdirectory(kcm)
+add_subdirectory(app)

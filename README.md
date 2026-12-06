@@ -1,15 +1,14 @@
-# KWin GNOME Touchpad Gestures (`kwin-gnome-gestures`)
+# KWin GNOME Touchpad Gestures & Kontrol Merkezi (`v2.0`)
 
-KDE Plasma 6 (**Wayland**) için **gerçek 1:1 parmak takipli GNOME tarzı dokunmatik yüzey (touchpad) hareketleri**, **4 parmak pencere yönetimi**, **3 parmak kıstırma (pinch)** ve **otomatik KWin güncelleme izleyicisi** sunan yerel KWin C++ eklentisi ve Sistem Ayarları (KCM) modülü.
+KDE Plasma 6 (**Wayland**) için **tek çatı altında**, dağınık eklenti kalabalığı olmadan çalışan yerel **KWin C++ eklentisi**, **5 sekmeli Kontrol Merkezi (`gnome-gestures-center`)**, **Sistem Ayarları (KCM) modülü** ve **şifresiz otomatik KWin güncelleme izleyicisi**.
 
-> **Neden ayrı bir KWin eklentisi?**
-> `libinput-gestures` veya kısayol tetikleyici araçlar eşik geçilince animasyonu sonradan başlatır. `kwin-gnome-gestures`, doğrudan KWin'in `InputEventFilter` katmanına bağlanarak **3 parmak dikey ve yatay hareketleri KWin'in GPU hızlandırmalı yerel 1:1 Overview, Grid View ve Slide animasyonlarına köprüler**. Parmağını ne kadar itersen ekran tam o oranda kayar; yarıda bırakırsan elastik olarak geri döner.
+GNOME, macOS, Windows 11, Hyprland, COSMIC ve Niri'nin en kullanışlı fikirlerini **bağımsız açılıp kapanabilen modüller** olarak birleştirir.
 
 ---
 
 ## Başka Bir KDE Plasma 6 Bilgisayarında Tek Komutla Kurulum
 
-Fedora, Arch / EndeavourOS / CachyOS, Ubuntu / Kubuntu / KDE Neon ve openSUSE Tumbleweed üzerinde dağıtımı ve eksik derleme paketlerini **otomatik algılar**, derler, kurar, KWin'de etkinleştirir ve otomatik KWin güncelleme izleyicisini açar:
+Fedora, Arch / EndeavourOS / CachyOS, Ubuntu / Kubuntu / KDE Neon ve openSUSE Tumbleweed üzerinde dağıtımı ve eksik derleme paketlerini **otomatik algılar**, derler, kurar, Kontrol Merkezi kısayolunu ekler, KWin'de etkinleştirir ve otomatik KWin güncelleme izleyicisini açar:
 
 ```bash
 git clone https://github.com/akdrhmz/kwin-gnome-gestures.git
@@ -18,72 +17,68 @@ cd kwin-gnome-gestures
 ```
 
 > **Notlar:**
-> - İlk kurulumda yalnızca eksik derleme paketleri (`kwin-devel` / `kwin-dev` vb.) ve sistem Qt6 eklenti bağlantısı (symlink) için bir kez yetkilendirme şifresi sorar.
-> - Kurulum bitince eklenti mevcut oturumda KWin'e canlı yüklenir. Nadiren KWin yeniden başlatma gerekirse bir kez oturumu kapatıp açman yeterlidir.
-> - Derleme paketleri zaten kuruluysa paket kontrolünü atlamak için: `./kur.sh --no-deps`
+> - İlk kurulumda yalnızca eksik derleme paketleri (`kwin-devel` / `kwin-dev` vb.) ve sistem Qt6 eklenti bağlantısı (symlink) için bir kez yetkilendirme sorar.
+> - Kurulum bitince eklenti mevcut oturumda KWin'e canlı yüklenir; Uygulama Menüsünde **GNOME Touchpad Kontrol Merkezi** olarak görünür (veya terminalden `gnome-gestures ayarlar`).
+> - Derleme paketleri zaten kuruluysa: `./kur.sh --no-deps`
 
 ---
 
-## Varsayılan Hareketler
+## Tek Kontrol Merkezi — 5 Sekmeli Yapı
 
-### 1. 3 Parmak — GNOME 1:1 Akışı
+Hem **Uygulama Menüsü → GNOME Touchpad Kontrol Merkezi** (bağımsız `gnome-gestures-center` uygulaması) hem de **Sistem Ayarları → Masaüstü Efektleri → GNOME Touchpad Gestures** içinden açılır. Her özellik birbirinden bağımsız açılıp kapatılabilir.
 
-| Hareket | Davranış | 1:1 Takip |
-| :--- | :--- | :---: |
-| **3 parmak yukarı** | **Genel Bakış (Overview)** açar | Evet (1:1) |
-| **Genel Bakış açıkken tekrar 3 parmak yukarı** | **Masaüstü Izgarası (Grid View)** *(ayarlardan Uygulama Izgarası / AppGrid seçilebilir)* | Evet (1:1) |
-| **Genel Bakış / Izgara açıkken 3 parmak aşağı** | Aşama aşama geri kapatır | Evet (1:1) |
-| **Normal masaüstünde 3 parmak aşağı** | **Masaüstünü Göster (Peek at Desktop)** *(ayarlardan AppGrid, Expose veya Grid View seçilebilir)* | — |
-| **3 parmak sağa / sola** | **Sanal Masaüstleri** arasında kayarak geçiş *(tek masaüstü varsa ayarlardan Alt+Tab yapılabilir)* | Evet (1:1) |
+### 1. Profiller & Modüller (Tek Tıkla Hazır Düzen)
+- **GNOME 40+ Akışı:** 3 parmak 1:1 Genel Bakış / Izgara / Sanal Masaüstü + Dinamik Çalışma Alanları + 4 parmak pencere yönetimi + 3 parmak Hold (Başlatıcı).
+- **macOS Trackpad:** 3 parmak Genel Bakış/Masaüstü + 3 parmak Kıstırma (içe Overview, dışa Masaüstü) + 3 parmak Hold (KRunner/Spotlight) + 4 parmak Canlı Ses Sürgüsü & Canlı Alt+Tab + Yaylı Animasyonlar.
+- **Windows 11 Precision:** 3 parmak Genel Bakış / Masaüstünü Göster + Canlı Alt+Tab (Hold-to-Switch) + 4 parmak pencere yönetimi.
+- **Güç Kullanıcısı (Tam Paket):** GNOME 1:1 + Dinamik Çalışma Alanları + Yaylı Animasyonlar + Canlı Ses Sürgüsü + Canlı Alt+Tab + Tarayıcı Sekme Kuralları + Hold KRunner.
 
-### 2. 4 Parmak — Pencere Yönetimi *(Ayarlardan kapatılırsa KWin varsayılanına döner)*
+### 2. Dokunmatik Yüzey Hareketleri
+- **3 Parmak GNOME 1:1 Akışı:**
+  - **Yukarı:** 1:1 Genel Bakış (Overview) → açıkken tekrar yukarı: 1:1 Masaüstü Izgarası veya Uygulama Izgarası (AppGrid/Başlatıcı).
+  - **Aşağı:** Overview/Izgara açıkken 1:1 geri kapatır; normal masaüstündeyken Masaüstünü Göster (veya seçtiğin aksiyon).
+  - **Sağa / Sola:** 1:1 Sanal Masaüstü geçişi (tek masaüstü varsa Pencere Değiştir veya Canlı Alt+Tab).
+- **4 Parmak Hareketleri (Mod Seçenekli):**
+  - **Dikey mod:** Özel Yukarı/Aşağı (varsayılan: Büyüt / Geri Al-Küçült) **veya** **1:1 Canlı Ses Sürgüsü (Plasma OSD'li)** **veya** **1:1 Canlı Parlaklık Sürgüsü (Plasma OSD'li)**.
+  - **Yatay mod:** Özel Sola/Sağa (varsayılan: Sola/Sağa Yasla) **veya** **Canlı Alt+Tab (Windows 11 Hold-to-Switch: parmağı kaydırırken seç, bırakınca geç)** **veya** **Sürekli Sekme Değiştir**.
+- **3/4 Parmak Basılı Tutma (Hold Gesture):** Parmağını touchpad'de sabit tutunca (varsayılan 450 ms) KRunner (Spotlight) veya seçtiğin aksiyon açılır.
+- **3 Parmak Kıstırma (Pinch):** İçe kıstırma → 1:1 Genel Bakış; dışa açma → Masaüstünü Göster.
 
-| Hareket | Varsayılan Aksiyon |
-| :--- | :--- |
-| **4 parmak yukarı** | Aktif pencereyi **Büyüt (Maximize)** |
-| **4 parmak aşağı** | **Tam Ekrandan Çık → Geri Al → Küçült** (kademeli) |
-| **4 parmak sola** | Aktif pencereyi **Sola Yasla (Quick Tile Left)** |
-| **4 parmak sağa** | Aktif pencereyi **Sağa Yasla (Quick Tile Right)** |
+### 3. Uygulama Bazlı Kurallar
+- Firefox, Edge, Chrome, Brave, VS Code, Kate, Konsole, Dolphin gibi uygulamalarda seçtiğin parmak sayısıyla (3 veya 4) yatay kaydırmak **Sekme Değiştir (`Ctrl+Tab` / `Ctrl+Shift+Tab`)** veya **Geri/İleri (`Alt+Sol/Sağ`)** olarak çalışır. Uygulama listesi arayüzden düzenlenebilir.
 
-### 3. 3 Parmak Kıstırma (Pinch)
+### 4. Masaüstü & Görsel Modüller *(Hepsi Ayrı Aç/Kapa)*
+- **GNOME Dinamik Çalışma Alanları:** Son masaüstüne pencere açınca otomatik 1 boş masaüstü ekler; pencereler kapanınca sondaki fazla boş masaüstlerini temizler (min/max masaüstü ayarlı).
+- **Yaylı (Spring) Pencere Animasyonları (Hyprland Tarzı):** Pencereler açılırken/geri gelirken hafif elastik yay fiziği uygular (boşta %0 CPU/GPU; süre ve yaylanma şiddeti ayarlı).
+- **Akıllı Pencere Döşeme (Opsiyonel — varsayılan kapalı):** Aktif masaüstündeki pencereleri estetik kenar boşluklarıyla (`gap`) otomatik düzenler: **Ana Pencere + Yığın (COSMIC/Hyprland)** veya **Yatay Sütun Şeridi (Niri Tarzı)**. Dışlanan uygulamalar (hesap makinesi, ayarlar vb.) serbest kalır.
 
-| Hareket | Varsayılan Aksiyon | 1:1 Takip |
-| :--- | :--- | :---: |
-| **3 parmak kıstırma (içe)** | **Genel Bakış (Overview)** | Evet (1:1) |
-| **3 parmak açma (dışa)** | **Masaüstünü Göster (Peek at Desktop)** | — |
-
-### 4. GNOME Fiziği ve Özelleştirme
-
-*Sistem Ayarları → Pencere Yönetimi → Masaüstü Efektleri → **GNOME Touchpad Gestures*** yanındaki ayar simgesinden tüm hareketler canlı olarak değiştirilebilir:
-
-- **Akıllı Eksen Kilidi:** Hareket yönü ilk ~6 px içinde kilitlenir; yatay kaydırırken dikey titreme (veya tersi) tamamen engellenir.
-- **Hassasiyet Çarpanı:** Dikey (`1.20x`) ve yatay (`1.15x`) 1:1 hassasiyet ayrı ayrı ayarlanabilir.
-- **Yön Çevirme:** Dikey ve yatay doğal kaydırma yönü bağımsız olarak ters çevrilebilir.
-- **Seçilebilir Aksiyonlar:** Genel Bakış (1:1), Masaüstü Izgarası (1:1), Uygulama Izgarası / Başlatıcı (AppGrid / Kickoff), Tüm Pencereleri Göster (Expose), Masaüstünü Göster, Pencereyi Büyüt, Geri Al / Küçült, Tam Ekran, Sola/Sağa Yasla, Pencereyi Önceki/Sonraki Masaüstüne Taşı, Önceki/Sonraki Pencere, Pencereyi Kapat, KRunner.
+### 5. Fizik & Ayrı Opsiyonel Ek Modüller
+- **GNOME Fiziği:** Akıllı eksen kilidi (çapraz titremeyi engeller), dikey/yatay 1:1 hassasiyet çarpanı, sürgü adım mesafesi ve yön çevirme.
+- **Ayrı Ek Modüller (Kontrol Merkezi'nden tek tıkla ayrı kur / aç / kapat / kaldır):**
+  - **Niri Tam Kaydırılabilir Şerit (`Karousel` KWin Script):** Touchpad eklentisinden bağımsız olarak kurulup açılıp kapatılabilir.
+  - **Dolphin Zengin Dosya Önizleme (Quick Look Desteği):** `ffmpegthumbs` ve `kdegraphics-thumbnailers` paketlerini kurup Dolphin Bilgi/Önizleme panelini (`F11`) hazırlar.
 
 ---
 
-## KWin Güncellemelerinde Otomatik & Zahmetsiz Bakım
+## KWin Güncellemelerinde Şifresiz Otomatik Bakım
 
-KWin C++ efekt eklentileri KWin'in tam sürüm ABI'sine (`EffectPluginFactory<sürüm>`) bağlıdır. KWin güncellendiğinde (ör. `6.8.4 → 6.8.5` veya `6.9.0`) elin değmeden güncel kalması için kurulumla birlikte **otomatik izleyici** devreye girer:
+KWin C++ eklentileri KWin'in tam sürüm ABI'sine (`EffectPluginFactory<sürüm>`) bağlıdır. Kurulumla birlikte gelen `systemd --user` izleyicisi bunu tamamen zahmetsiz hâle getirir:
 
-1. Eklenti `~/.local` altına derlenir ve sistem Qt6 plugin dizinine bir kez sembolik bağ (symlink) verilir.
-2. `gnome-gestures-watch.path` (systemd kullanıcı birimi) `/usr/bin/kwin_wayland` ve `/usr/include/kwin/config-kwin.h` dosyalarını izler.
-3. Sistem güncellemesiyle KWin sürümü değiştiğinde `gnome-gestures-watch.service` arka planda çalışır:
-   - **Root şifresi sormadan** `~/.local` altına yeni KWin sürümü için yeniden derler,
-   - KWin içinde canlı yeniden yükler,
-   - Masaüstü bildirimiyle bilgi verir.
+1. Eklenti `~/.local` altına derlenir ve sistem Qt6 plugin dizinine bir defalık sembolik bağ (symlink) verilir.
+2. `gnome-gestures-watch.path` (`/usr/bin/kwin_wayland` ve `/usr/include/kwin/config-kwin.h` dosyalarını izler) KWin güncellendiğinde otomatik tetiklenir.
+3. `gnome-gestures-watch.service` arka planda **root şifresi sormadan** yeni KWin sürümü için eklentiyi ve Kontrol Merkezi'ni yeniden derler, canlı yükler ve bildirim gönderir.
 
-### Yönetim CLI Komutları (`gnome-gestures`)
+### CLI Komutları (`gnome-gestures`)
 
 | Komut | Ne Yapar? |
 | :--- | :--- |
-| `gnome-gestures durum` | KWin sürümü, `kwin-devel` başlık sürümü, eklenti ABI uyumu, canlı yüklenme ve systemd izleyici durumunu gösterir |
-| `gnome-gestures guncelle` | KWin güncellemesi veya yeni sürüm sonrası eklentiyi yeniden derleyip KWin'e canlı yükler |
-| `gnome-gestures ayarlar` | Sistem Ayarları → Masaüstü Efektleri penceresini açar |
-| `gnome-gestures derleme-hazirla` | Bulunduğun dağıtım için gerekli derleme paketlerini kurar |
-| `gnome-gestures kur` | Sıfırdan kurulumu çalıştırır |
-| `gnome-gestures kaldir` | Eklentiyi KWin'den indirir, systemd izleyicisini, symlink'leri ve tüm dosyaları temizler |
+| `gnome-gestures ayarlar` | Sekmeli **GNOME Touchpad Kontrol Merkezi** penceresini açar |
+| `gnome-gestures durum` | KWin sürümü, `kwin-devel` başlık sürümü, ABI uyumu, canlı yüklenme ve systemd izleyici durumunu gösterir |
+| `gnome-gestures guncelle` | KWin güncellemesi veya yeni sürüm sonrası yeniden derleyip KWin'e canlı yükler |
+| `gnome-gestures ekler karousel [durum\|kur\|ac\|kapat\|kaldir]` | Niri kaydırılabilir şerit (`Karousel` KWin betiği) ayrı kur/aç/kapat/kaldır |
+| `gnome-gestures ekler onizleme [durum\|kur]` | Dolphin zengin önizleme desteğini kontrol eder veya kurar |
+| `gnome-gestures derleme-hazirla` | Dağıtıma uygun derleme paketlerini kurar |
+| `gnome-gestures kaldir` | Eklentiyi, Kontrol Merkezi'ni, izleyiciyi ve tüm dosyaları temizler |
 
 ---
 
@@ -91,48 +86,10 @@ KWin C++ efekt eklentileri KWin'in tam sürüm ABI'sine (`EffectPluginFactory<s�
 
 `./kur.sh` bunları otomatik kurar; elle kurmak istersen:
 
-### Fedora / Nobara (Plasma 6)
-```bash
-sudo dnf5 install -y git cmake extra-cmake-modules gcc-c++ kwin-devel \
-  qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \
-  kf6-kcmutils-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
-  kf6-kcoreaddons-devel kf6-kglobalaccel-devel kf6-ki18n-devel \
-  kf6-kwindowsystem-devel wayland-devel libdrm-devel libepoxy-devel
-```
-
-### Arch Linux / EndeavourOS / CachyOS / Manjaro
-```bash
-sudo pacman -S --needed git cmake extra-cmake-modules base-devel kwin \
-  qt6-base qt6-declarative kcmutils kconfig kconfigwidgets \
-  kcoreaddons kglobalaccel ki18n kwindowsystem wayland libdrm libepoxy
-```
-
-### Ubuntu / Kubuntu / KDE Neon (Plasma 6)
-```bash
-sudo apt update && sudo apt install -y git cmake extra-cmake-modules g++ kwin-dev \
-  qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
-  libkf6kcmutils-dev libkf6config-dev libkf6configwidgets-dev \
-  libkf6coreaddons-dev libkf6globalaccel-dev libkf6i18n-dev \
-  libkf6windowsystem-dev libwayland-dev libdrm-dev libepoxy-dev
-```
-
-### openSUSE Tumbleweed
-```bash
-sudo zypper install -y git cmake extra-cmake-modules gcc-c++ kwin6-devel \
-  qt6-base-devel qt6-qtbase-private-devel qt6-declarative-devel \
-  kf6-kcmutils-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
-  kf6-kcoreaddons-devel kf6-kglobalaccel-devel kf6-ki18n-devel \
-  kf6-kwindowsystem-devel wayland-devel libdrm-devel epoxy-devel
-```
-
----
-
-## Sorun Giderme
-
-- **3 parmak sağa/sola masaüstü değiştirmiyor:** *Sistem Ayarları → Sanal Masaüstleri* altında en az 2 sanal masaüstü ekli olduğundan emin ol (veya eklenti ayarlarından *"Tek masaüstü varken 3 parmak sağ/sol → Pencere Değiştir"* seçeneğini aç).
-- **KWin güncellemesinden sonra hareketler eski haline döndü:** Terminalde `gnome-gestures durum` ile ABI uyumuna bak; `kwin-devel` paketi de güncellendikten sonra `gnome-gestures guncelle` çalıştır.
-- **Eklenti Masaüstü Efektleri listesinde görünmüyor:** `gnome-gestures durum` çıktısındaki sistem plugin yolunu kontrol et ve bir kez oturumu kapatıp aç.
-- **Sadece Wayland'de mi çalışır?** Evet, çoklu parmak touchpad hareketleri KWin Wayland oturumunda desteklenir.
+- **Fedora / Nobara:** `sudo dnf5 install -y git cmake extra-cmake-modules gcc-c++ kwin-devel qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel kf6-kcmutils-devel kf6-kconfig-devel kf6-kconfigwidgets-devel kf6-kcoreaddons-devel kf6-kglobalaccel-devel kf6-ki18n-devel kf6-kwindowsystem-devel wayland-devel libdrm-devel libepoxy-devel`
+- **Arch / EndeavourOS / CachyOS / Manjaro:** `sudo pacman -S --needed git cmake extra-cmake-modules base-devel kwin qt6-base qt6-declarative kcmutils kconfig kconfigwidgets kcoreaddons kglobalaccel ki18n kwindowsystem wayland libdrm libepoxy`
+- **Ubuntu / Kubuntu / KDE Neon:** `sudo apt update && sudo apt install -y git cmake extra-cmake-modules g++ kwin-dev qt6-base-dev qt6-base-private-dev qt6-declarative-dev libkf6kcmutils-dev libkf6config-dev libkf6configwidgets-dev libkf6coreaddons-dev libkf6globalaccel-dev libkf6i18n-dev libkf6windowsystem-dev libwayland-dev libdrm-dev libepoxy-dev`
+- **openSUSE Tumbleweed:** `sudo zypper install -y git cmake extra-cmake-modules gcc-c++ kwin6-devel qt6-base-devel qt6-qtbase-private-devel qt6-declarative-devel kf6-kcmutils-devel kf6-kconfig-devel kf6-kconfigwidgets-devel kf6-kcoreaddons-devel kf6-kglobalaccel-devel kf6-ki18n-devel kf6-kwindowsystem-devel wayland-devel libdrm-devel epoxy-devel`
 
 ---
 

@@ -5,6 +5,12 @@
                           http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
     <kcfgfile name="kwinrc"/>
     <group name="Effect-gnome_gestures">
+        <!-- Active Preset Label -->
+        <entry name="ActivePreset" type="String">
+            <default>gnome</default>
+        </entry>
+
+        <!-- 3-Finger GNOME 1:1 Flow -->
         <entry name="EnableThreeFingerFlow" type="Bool">
             <default>true</default>
         </entry>
@@ -15,9 +21,10 @@
             <default>5</default>
         </entry>
         <entry name="SingleDesktopHorizontalMode" type="Int">
-            <default>0</default>
+            <default>1</default>
         </entry>
 
+        <!-- 4-Finger Gestures -->
         <entry name="EnableFourFingerGestures" type="Bool">
             <default>true</default>
         </entry>
@@ -33,7 +40,32 @@
         <entry name="FourFingerRightAction" type="Int">
             <default>10</default>
         </entry>
+        <entry name="FourFingerVerticalMode" type="Int">
+            <default>0</default>
+        </entry>
+        <entry name="FourFingerHorizontalMode" type="Int">
+            <default>0</default>
+        </entry>
 
+        <!-- 3-Finger Hold Gesture -->
+        <entry name="EnableHoldGesture" type="Bool">
+            <default>true</default>
+        </entry>
+        <entry name="HoldFingers" type="Int">
+            <default>3</default>
+            <min>3</min>
+            <max>4</max>
+        </entry>
+        <entry name="HoldDurationMs" type="Int">
+            <default>450</default>
+            <min>200</min>
+            <max>1200</max>
+        </entry>
+        <entry name="HoldAction" type="Int">
+            <default>16</default>
+        </entry>
+
+        <!-- 3-Finger Pinch Gestures -->
         <entry name="EnablePinchGestures" type="Bool">
             <default>true</default>
         </entry>
@@ -44,6 +76,74 @@
             <default>5</default>
         </entry>
 
+        <!-- Per-Application Rules -->
+        <entry name="EnableAppRules" type="Bool">
+            <default>true</default>
+        </entry>
+        <entry name="AppRuleFingers" type="Int">
+            <default>4</default>
+            <min>3</min>
+            <max>4</max>
+        </entry>
+        <entry name="AppRuleHorizontalMode" type="Int">
+            <default>1</default>
+        </entry>
+        <entry name="AppRuleClasses" type="String">
+            <default>firefox,org.mozilla.firefox,microsoft-edge,microsoft-edge-beta,chromium,google-chrome,brave-browser,vivaldi,zen,code,code-oss,codium,kate,org.kde.kate,konsole,org.kde.konsole,dolphin,org.kde.dolphin</default>
+        </entry>
+
+        <!-- Dynamic Workspaces (GNOME Style) -->
+        <entry name="EnableDynamicWorkspaces" type="Bool">
+            <default>false</default>
+        </entry>
+        <entry name="DynamicMinDesktops" type="Int">
+            <default>2</default>
+            <min>1</min>
+            <max>6</max>
+        </entry>
+        <entry name="DynamicMaxDesktops" type="Int">
+            <default>8</default>
+            <min>2</min>
+            <max>16</max>
+        </entry>
+
+        <!-- Spring Window Animations (Hyprland Style) -->
+        <entry name="EnableSpringAnimations" type="Bool">
+            <default>false</default>
+        </entry>
+        <entry name="SpringDurationMs" type="Int">
+            <default>280</default>
+            <min>120</min>
+            <max>600</max>
+        </entry>
+        <entry name="SpringOvershoot" type="Double">
+            <default>1.04</default>
+            <min>1.00</min>
+            <max>1.12</max>
+        </entry>
+
+        <!-- Smart Auto-Tiling (COSMIC / Hyprland / Niri Strip, off by default) -->
+        <entry name="EnableAutoTiling" type="Bool">
+            <default>false</default>
+        </entry>
+        <entry name="TilingLayout" type="Int">
+            <default>0</default>
+        </entry>
+        <entry name="TilingGap" type="Int">
+            <default>10</default>
+            <min>0</min>
+            <max>40</max>
+        </entry>
+        <entry name="TilingMasterRatio" type="Double">
+            <default>0.55</default>
+            <min>0.35</min>
+            <max>0.75</max>
+        </entry>
+        <entry name="TilingExcludedClasses" type="String">
+            <default>kcalc,org.kde.kcalc,systemsettings,spectacle,org.kde.spectacle,krunner,org.kde.polkit-kde-authentication-agent-1,gnome-gestures-center,plasmashell</default>
+        </entry>
+
+        <!-- Physics & Sensitivity -->
         <entry name="AxisLockEnabled" type="Bool">
             <default>true</default>
         </entry>
@@ -71,6 +171,11 @@
             <default>0.22</default>
             <min>0.08</min>
             <max>0.60</max>
+        </entry>
+        <entry name="SliderStepDistance" type="Double">
+            <default>24.0</default>
+            <min>10.0</min>
+            <max>80.0</max>
         </entry>
         <entry name="InvertVertical" type="Bool">
             <default>false</default>

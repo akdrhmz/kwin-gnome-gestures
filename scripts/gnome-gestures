@@ -440,12 +440,135 @@ cmd_durum() {
 }
 
 cmd_ayarlar() {
-    if command -v kcmshell6 >/dev/null 2>&1; then
+    if [[ -x "$HOME/.local/bin/gnome-gestures-center" ]]; then
+        "$HOME/.local/bin/gnome-gestures-center" >/dev/null 2>&1 &
+        disown || true
+    elif command -v gnome-gestures-center >/dev/null 2>&1; then
+        gnome-gestures-center >/dev/null 2>&1 &
+        disown || true
+    elif command -v kcmshell6 >/dev/null 2>&1; then
         kcmshell6 kcm_kwin_effects >/dev/null 2>&1 &
         disown || true
     else
         echo "Sistem Ayarları -> Pencere Yönetimi -> Masaüstü Efektleri -> GNOME Touchpad Gestures"
     fi
+}
+
+cmd_ekler_karousel() {
+    local sub="${1:-durum}"
+    local kscript_dir="$DATA_HOME/kwin/scripts/karousel"
+    case "$sub" in
+        durum)
+            if [[ -d "$kscript_dir" ]]; then
+                local enabled
+                enabled="$(kreadconfig6 --file kwinrc --group Plugins --key karouselEnabled 2>/dev/null || echo false)"
+                if [[ "$enabled" == "true" ]]; then
+                    echo "Kurulu ve AKTİF (Niri kaydırılabilir şerit açık)"
+                else
+                    echo "Kurulu ama KAPALI (istediğin zaman etkinleştirebilirsin)"
+                fi
+            else
+                echo "Kurulu değil (opsiyonel)"
+            fi
+            ;;
+        kur)
+            echo "==> Karousel (Niri kaydırılabilir pencere şeridi) indiriliyor..."
+            local tmpfile
+            tmpfile="$(mktemp /tmp/karousel-XXXXXX.kwinscript)"
+            local dl_url
+            dl_url="$(curl -fsSL https://api.github.com/repos/peterfajdiga/karousel/releases/latest 2>/dev/null \
+                | grep -oE 'https://[^"]+\.kwinscript' | head -n1 || true)"
+            if [[ -z "$dl_url" ]]; then
+                echo "HATA: Karousel sürüm bağlantısı alınamadı." >&2
+                rm -f "$tmpfile"
+                return 1
+            fi
+            curl -fsSL "$dl_url" -o "$tmpfile"
+            if [[ -d "$kscript_dir" ]]; then
+                kpackagetool6 --type=KWin/Script -u "$tmpfile" || kpackagetool6 --type=KWin/Script -i "$tmpfile"
+            else
+                kpackagetool6 --type=KWin/Script -i "$tmpfile"
+            fi
+            rm -f "$tmpfile"
+            kwriteconfig6 --file kwinrc --group Plugins --key karouselEnabled true
+            busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+            notify_user "Karousel (Niri Şerit) Kuruldu" "Kaydırılabilir pencere şeridi etkinleştirildi." normal
+            ;;
+        ac)
+            if [[ ! -d "$kscript_dir" ]]; then
+                cmd_ekler_karousel kur
+                return $?
+            fi
+            kwriteconfig6 --file kwinrc --group Plugins --key karouselEnabled true
+            busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+            ;;
+        kapat)
+            kwriteconfig6 --file kwinrc --group Plugins --key karouselEnabled false
+            busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+            ;;
+        kaldir)
+            kwriteconfig6 --file kwinrc --group Plugins --key karouselEnabled false
+            kpackagetool6 --type=KWin/Script -r karousel >/dev/null 2>&1 || rm -rf "$kscript_dir"
+            busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+            ;;
+        *)
+            echo "Kullanım: gnome-gestures ekler karousel [durum|kur|ac|kapat|kaldir]" >&2
+            return 1
+            ;;
+    esac
+}
+
+cmd_ekler_onizleme() {
+    local sub="${1:-durum}"
+    case "$sub" in
+        durum)
+            local has_ff="hayır"
+            if [[ -f /usr/lib64/qt6/plugins/kf6/thumbcreator/ffmpegthumbs.so || -f /usr/lib/qt6/plugins/kf6/thumbcreator/ffmpegthumbs.so || -f /usr/lib/x86_64-linux-gnu/qt6/plugins/kf6/thumbcreator/ffmpegthumbs.so ]]; then
+                has_ff="evet"
+            fi
+            if [[ "$has_ff" == "evet" ]]; then
+                echo "Hazır (video/PDF/görsel önizleyiciler kurulu — Dolphin'de F11 ile aç/kapa)"
+            else
+                echo "Temel (video/PDF için önizleme paketleri kurulabilir)"
+            fi
+            ;;
+        kur)
+            echo "==> Dolphin zengin dosya önizleme paketleri kuruluyor..."
+            if command -v dnf5 >/dev/null 2>&1; then
+                run_as_root dnf5 install -y ffmpegthumbs kdegraphics-thumbnailers || true
+            elif command -v dnf >/dev/null 2>&1; then
+                run_as_root dnf install -y ffmpegthumbs kdegraphics-thumbnailers || true
+            elif command -v pacman >/dev/null 2>&1; then
+                run_as_root pacman -S --needed --noconfirm ffmpegthumbs kdegraphics-thumbnailers || true
+            elif command -v apt-get >/dev/null 2>&1; then
+                run_as_root apt-get install -y ffmpegthumbs kdegraphics-thumbnailers || true
+            elif command -v zypper >/dev/null 2>&1; then
+                run_as_root zypper install -y ffmpegthumbs kdegraphics-thumbnailers || true
+            fi
+            if command -v kwriteconfig6 >/dev/null 2>&1; then
+                kwriteconfig6 --file dolphinrc --group General --key ShowToolTips true
+                kwriteconfig6 --file dolphinrc --group PreviewSettings --key Plugins "appimagethumbnail,audiothumbnail,comicbookthumbnail,djvuthumbnail,ebookthumbnail,exrthumbnail,directorythumbnail,ffmpegthumbs,fontthumbnail,imagethumbnail,jpegthumbnail,kraorathumbnail,opendocumentthumbnail,pdfthumbnail,svgthumbnail,textthumbnail,windowsexethumbnail,windowsimagethumbnail"
+            fi
+            notify_user "Dolphin Önizleme Hazır" "Zengin dosya önizlemeleri etkinleştirildi (Dolphin'de F11 ile Bilgi Paneli açılır)." normal
+            ;;
+        *)
+            echo "Kullanım: gnome-gestures ekler onizleme [durum|kur]" >&2
+            return 1
+            ;;
+    esac
+}
+
+cmd_ekler() {
+    local target="${1:-}"
+    shift || true
+    case "$target" in
+        karousel) cmd_ekler_karousel "$@" ;;
+        onizleme) cmd_ekler_onizleme "$@" ;;
+        *)
+            echo "Kullanım: gnome-gestures ekler <karousel|onizleme> [durum|kur|ac|kapat|kaldir]" >&2
+            return 1
+            ;;
+    esac
 }
 
 cmd_kaldir() {
@@ -475,7 +598,9 @@ cmd_kaldir() {
           "$HOME/.local/lib/x86_64-linux-gnu/qt6/plugins/kwin/effects/plugins/${APP_ID}.so" \
           "$HOME/.local/lib/x86_64-linux-gnu/qt6/plugins/kwin/effects/configs/${KCM_ID}.so"
     rm -rf "$APP_DATA_DIR" "$STATE_DIR" "$CACHE_HOME/kwin-gnome-gestures"
-    rm -f "$HOME/.local/bin/gnome-gestures"
+    rm -f "$HOME/.local/bin/gnome-gestures" \
+          "$HOME/.local/bin/gnome-gestures-center" \
+          "$DATA_HOME/applications/kwin-gnome-gestures-center.desktop"
 
     busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
     echo "==> Kaldırma tamamlandı."
@@ -490,7 +615,8 @@ Komutlar:
   guncelle          KWin güncellemesi sonrası eklentiyi yeniden derle ve canlı yükle
   kontrol           (Systemd izleyici) KWin sürümü değiştiyse şifresiz otomatik derle
   durum             KWin sürümü, ABI uyumu, çalışma ve izleyici durumunu göster
-  ayarlar           Masaüstü Efektleri ayar penceresini aç
+  ayarlar           GNOME Touchpad Kontrol Merkezi penceresini aç
+  ekler             Ayrı opsiyonel modülleri yönet (karousel | onizleme)
   derleme-hazirla   Dağıtıma uygun KWin/Qt6/KF6 derleme paketlerini kur
   kaldir            Eklentiyi, izleyiciyi ve tüm dosyaları temizle
 EOF
@@ -502,6 +628,7 @@ case "${1:-}" in
     kontrol)         cmd_kontrol ;;
     durum)           cmd_durum ;;
     ayarlar)         cmd_ayarlar ;;
+    ekler)           shift; cmd_ekler "$@" ;;
     derleme-hazirla) install_build_deps ;;
     kaldir)          cmd_kaldir ;;
     -h|--help|"")    usage ;;

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=GNOME Touchpad Gestures Control Center
+Name[tr]=GNOME Touchpad Kontrol Merkezi
+Comment=Configure 1:1 touchpad gestures, desktop profiles, dynamic workspaces, spring animations, and optional modules
+Comment[tr]=1:1 dokunmatik yüzey hareketleri, masaüstü profilleri, dinamik çalışma alanları, yaylı animasyonlar ve ek modülleri yönet
+Exec=gnome-gestures-center
+Icon=input-touchpad
+Categories=Qt;KDE;Settings;DesktopSettings;
+Keywords=touchpad;gestures;gnome;macos;kwin;workspaces;tiling;spring;
+StartupNotify=true

@@ -1,0 +1,509 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# KWin GNOME Touchpad Gestures - Yönetim ve Otomatik Güncelleme Aracı
+# Fedora, Arch/EndeavourOS/CachyOS, Ubuntu/KDE Neon, openSUSE Tumbleweed ile uyumludur.
+
+APP_ID="gnome_gestures"
+KCM_ID="kwin_gnome_gestures_config"
+REPO_URL="https://github.com/akdrhmz/kwin-gnome-gestures.git"
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+
+APP_DATA_DIR="$DATA_HOME/kwin-gnome-gestures"
+SRC_DIR="$APP_DATA_DIR/src"
+STATE_DIR="$STATE_HOME/kwin-gnome-gestures"
+BUILD_DIR="$CACHE_HOME/kwin-gnome-gestures/build"
+SYSTEMD_USER_DIR="$CONFIG_HOME/systemd/user"
+ENVD_FILE="$CONFIG_HOME/environment.d/90-kwin-gnome-gestures.conf"
+
+# Repo kaynağını tespit et (doğrudan repo içinden veya kurulu ~/.local/bin üzerinden)
+REPO_ROOT=""
+if [[ -f "$SCRIPT_DIR/../CMakeLists.txt" && -f "$SCRIPT_DIR/../src/gnomegestures.cpp" ]]; then
+    REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+elif [[ -f "$SRC_DIR/CMakeLists.txt" ]]; then
+    REPO_ROOT="$SRC_DIR"
+fi
+
+notify_user() {
+    local title="$1"
+    local body="$2"
+    local urgency="${3:-normal}"
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "GNOME Touchpad Gestures" -u "$urgency" -i input-touchpad "$title" "$body" >/dev/null 2>&1 || true
+    fi
+}
+
+run_as_root() {
+    if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+        "$@"
+    elif [[ -z "${SSH_CONNECTION:-}" ]] && command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        echo "HATA: Yetkili çalıştırma için pkexec veya sudo bulunamadı." >&2
+        return 1
+    fi
+}
+
+detect_qt_plugin_dir() {
+    if command -v qtpaths6 >/dev/null 2>&1; then
+        qtpaths6 --plugin-dir 2>/dev/null && return 0
+    fi
+    if command -v qmake6 >/dev/null 2>&1; then
+        qmake6 -query QT_INSTALL_PLUGINS 2>/dev/null && return 0
+    fi
+    for d in /usr/lib64/qt6/plugins /usr/lib/x86_64-linux-gnu/qt6/plugins /usr/lib/qt6/plugins; do
+        if [[ -d "$d" ]]; then
+            echo "$d"
+            return 0
+        fi
+    done
+    echo "/usr/lib64/qt6/plugins"
+}
+
+detect_kwin_bin() {
+    command -v kwin_wayland 2>/dev/null || echo "/usr/bin/kwin_wayland"
+}
+
+get_kwin_ver() {
+    if command -v rpm >/dev/null 2>&1 && rpm -q kwin >/dev/null 2>&1; then
+        rpm -q --qf '%{VERSION}' kwin
+    elif command -v pacman >/dev/null 2>&1 && pacman -Q kwin >/dev/null 2>&1; then
+        pacman -Q kwin | awk '{print $2}' | cut -d- -f1
+    elif command -v dpkg-query >/dev/null 2>&1 && dpkg-query -W -f='${Version}\n' kwin-wayland >/dev/null 2>&1; then
+        dpkg-query -W -f='${Version}\n' kwin-wayland | sed 's/^[0-9]*://; s/-.*//'
+    elif command -v kwin_wayland >/dev/null 2>&1; then
+        kwin_wayland --version 2>/dev/null | awk '{print $NF}'
+    else
+        echo "unknown"
+    fi
+}
+
+get_kwin_full_ver() {
+    if command -v rpm >/dev/null 2>&1 && rpm -q kwin >/dev/null 2>&1; then
+        rpm -q --qf '%{VERSION}-%{RELEASE}' kwin
+    elif command -v pacman >/dev/null 2>&1 && pacman -Q kwin >/dev/null 2>&1; then
+        pacman -Q kwin | awk '{print $2}'
+    elif command -v dpkg-query >/dev/null 2>&1 && dpkg-query -W -f='${Version}\n' kwin-wayland >/dev/null 2>&1; then
+        dpkg-query -W -f='${Version}\n' kwin-wayland
+    else
+        get_kwin_ver
+    fi
+}
+
+get_kwin_header_ver() {
+    local hdr="/usr/include/kwin/config-kwin.h"
+    if [[ -f "$hdr" ]]; then
+        grep -E 'KWIN_PLUGIN_VERSION_STRING' "$hdr" | sed -E 's/.*"([^"]+)".*/\1/' | head -n1
+    else
+        echo ""
+    fi
+}
+
+find_user_plugin_so() {
+    for p in \
+        "$HOME/.local/lib64/qt6/plugins/kwin/effects/plugins/${APP_ID}.so" \
+        "$HOME/.local/lib/qt6/plugins/kwin/effects/plugins/${APP_ID}.so" \
+        "$HOME/.local/lib/x86_64-linux-gnu/qt6/plugins/kwin/effects/plugins/${APP_ID}.so"; do
+        if [[ -f "$p" ]]; then
+            echo "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+find_user_kcm_so() {
+    for p in \
+        "$HOME/.local/lib64/qt6/plugins/kwin/effects/configs/${KCM_ID}.so" \
+        "$HOME/.local/lib/qt6/plugins/kwin/effects/configs/${KCM_ID}.so" \
+        "$HOME/.local/lib/x86_64-linux-gnu/qt6/plugins/kwin/effects/configs/${KCM_ID}.so"; do
+        if [[ -f "$p" ]]; then
+            echo "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+get_plugin_abi_ver() {
+    local so="$1"
+    if [[ -f "$so" ]] && command -v strings >/dev/null 2>&1; then
+        strings "$so" | grep -oE 'org\.kde\.kwin\.EffectPluginFactory[0-9]+\.[0-9]+\.[0-9]+' | sed 's/org\.kde\.kwin\.EffectPluginFactory//' | head -n1
+    fi
+}
+
+has_build_deps() {
+    command -v cmake >/dev/null 2>&1 || return 1
+    command -v g++ >/dev/null 2>&1 || command -v c++ >/dev/null 2>&1 || return 1
+    [[ -f /usr/include/kwin/effect/effect.h && -f /usr/include/kwin/input.h ]] || return 1
+    return 0
+}
+
+install_build_deps() {
+    echo "==> Dağıtıma uygun derleme bağımlılıkları kuruluyor..."
+    if command -v dnf5 >/dev/null 2>&1; then
+        run_as_root dnf5 install -y \
+            git cmake extra-cmake-modules gcc-c++ kwin-devel \
+            qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \
+            kf6-kcmutils-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
+            kf6-kcoreaddons-devel kf6-kglobalaccel-devel kf6-ki18n-devel \
+            kf6-kwindowsystem-devel wayland-devel libdrm-devel libepoxy-devel
+    elif command -v dnf >/dev/null 2>&1; then
+        run_as_root dnf install -y \
+            git cmake extra-cmake-modules gcc-c++ kwin-devel \
+            qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \
+            kf6-kcmutils-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
+            kf6-kcoreaddons-devel kf6-kglobalaccel-devel kf6-ki18n-devel \
+            kf6-kwindowsystem-devel wayland-devel libdrm-devel libepoxy-devel
+    elif command -v pacman >/dev/null 2>&1; then
+        run_as_root pacman -S --needed --noconfirm \
+            git cmake extra-cmake-modules base-devel kwin \
+            qt6-base qt6-declarative kcmutils kconfig kconfigwidgets \
+            kcoreaddons kglobalaccel ki18n kwindowsystem wayland libdrm libepoxy
+    elif command -v apt-get >/dev/null 2>&1; then
+        run_as_root apt-get update
+        run_as_root apt-get install -y \
+            git cmake extra-cmake-modules g++ kwin-dev \
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
+            libkf6kcmutils-dev libkf6config-dev libkf6configwidgets-dev \
+            libkf6coreaddons-dev libkf6globalaccel-dev libkf6i18n-dev \
+            libkf6windowsystem-dev libwayland-dev libdrm-dev libepoxy-dev
+    elif command -v zypper >/dev/null 2>&1; then
+        run_as_root zypper install -y \
+            git cmake extra-cmake-modules gcc-c++ kwin6-devel \
+            qt6-base-devel qt6-base-private-devel qt6-declarative-devel \
+            kf6-kcmutils-devel kf6-kconfig-devel kf6-kconfigwidgets-devel \
+            kf6-kcoreaddons-devel kf6-kglobalaccel-devel kf6-ki18n-devel \
+            kf6-kwindowsystem-devel wayland-devel libdrm-devel epoxy-devel
+    else
+        echo "HATA: Desteklenen bir paket yöneticisi bulunamadı (dnf5/dnf/pacman/apt/zypper)." >&2
+        echo "Lütfen cmake, extra-cmake-modules, kwin-devel, Qt6 ve KF6 geliştirme paketlerini kurun." >&2
+        return 1
+    fi
+}
+
+sync_source_tree() {
+    mkdir -p "$APP_DATA_DIR"
+    if [[ -n "$REPO_ROOT" && "$REPO_ROOT" != "$SRC_DIR" ]]; then
+        echo "==> Kaynak kod $SRC_DIR dizinine kopyalanıyor..."
+        rm -rf "$SRC_DIR"
+        mkdir -p "$SRC_DIR"
+        # build/ ve .git haricini temiz kopyala (veya git varsa kopyala)
+        cp -a "$REPO_ROOT/CMakeLists.txt" "$REPO_ROOT/src" "$REPO_ROOT/scripts" "$SRC_DIR/"
+        if [[ -f "$REPO_ROOT/LICENSE" ]]; then
+            cp -a "$REPO_ROOT/LICENSE" "$SRC_DIR/"
+        fi
+    elif [[ ! -f "$SRC_DIR/CMakeLists.txt" ]]; then
+        echo "==> Kaynak kod GitHub üzerinden indiriliyor ($REPO_URL)..."
+        rm -rf "$SRC_DIR"
+        git clone --depth 1 "$REPO_URL" "$SRC_DIR"
+    fi
+}
+
+build_and_install_user() {
+    local auto_deps="${1:-false}"
+    if ! has_build_deps; then
+        if [[ "$auto_deps" == "true" ]]; then
+            install_build_deps
+        else
+            echo "HATA: Derleme bağımlılıkları eksik (cmake, kwin-devel, Qt6/KF6 devel)." >&2
+            echo "Kurmak için: gnome-gestures derleme-hazirla" >&2
+            return 1
+        fi
+    fi
+
+    sync_source_tree
+
+    echo "==> KWin $(get_kwin_ver) için derleniyor ($HOME/.local altına)..."
+    rm -rf "$BUILD_DIR"
+    mkdir -p "$(dirname "$BUILD_DIR")"
+
+    local sys_plugin_dir
+    sys_plugin_dir="$(detect_qt_plugin_dir)"
+    local libdir="lib64"
+    if [[ "$sys_plugin_dir" == *"/lib/x86_64-linux-gnu/"* ]]; then
+        libdir="lib/x86_64-linux-gnu"
+    elif [[ "$sys_plugin_dir" == "/usr/lib/"* ]]; then
+        libdir="lib"
+    fi
+
+    cmake -S "$SRC_DIR" -B "$BUILD_DIR" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$HOME/.local" \
+        -DKDE_INSTALL_LIBDIR="$libdir" \
+        -DKDE_INSTALL_QTPLUGINDIR="${libdir}/qt6/plugins"
+
+    cmake --build "$BUILD_DIR" -j"$(nproc)"
+    cmake --install "$BUILD_DIR"
+}
+
+ensure_system_symlinks_and_env() {
+    local user_plugin user_kcm sys_plugin_dir
+    user_plugin="$(find_user_plugin_so)"
+    user_kcm="$(find_user_kcm_so)"
+    sys_plugin_dir="$(detect_qt_plugin_dir)"
+
+    # 1. Gelecek oturumlar için kullanıcı QT_PLUGIN_PATH (root gerekmeden çalışması için)
+    local user_plug_root
+    user_plug_root="$(dirname "$(dirname "$(dirname "$(dirname "$user_plugin")")")")"
+    mkdir -p "$(dirname "$ENVD_FILE")"
+    cat > "$ENVD_FILE" <<EOF
+QT_PLUGIN_PATH=${user_plug_root}:${sys_plugin_dir}
+EOF
+
+    # 2. Mevcut oturumda anında yüklenebilmesi + şifresiz otomatik yeniden derleme için symlink
+    local sys_effect_dir="${sys_plugin_dir}/kwin/effects/plugins"
+    local sys_kcm_dir="${sys_plugin_dir}/kwin/effects/configs"
+    local sys_effect_link="${sys_effect_dir}/${APP_ID}.so"
+    local sys_kcm_link="${sys_kcm_dir}/${KCM_ID}.so"
+
+    if [[ "$(readlink -f "$sys_effect_link" 2>/dev/null || true)" != "$user_plugin" || \
+          "$(readlink -f "$sys_kcm_link" 2>/dev/null || true)" != "$user_kcm" ]]; then
+        echo "==> Sistem KWin eklenti bağlantıları oluşturuluyor ($sys_plugin_dir)..."
+        run_as_root bash -c "mkdir -p '$sys_effect_dir' '$sys_kcm_dir' && ln -sfn '$user_plugin' '$sys_effect_link' && ln -sfn '$user_kcm' '$sys_kcm_link'"
+    fi
+}
+
+install_cli_and_watcher() {
+    mkdir -p "$HOME/.local/bin" "$SYSTEMD_USER_DIR" "$STATE_DIR"
+
+    local self_src="$SCRIPT_DIR/gnome-gestures"
+    if [[ ! -f "$self_src" && -f "$SRC_DIR/scripts/gnome-gestures" ]]; then
+        self_src="$SRC_DIR/scripts/gnome-gestures"
+    fi
+    if [[ "$self_src" != "$HOME/.local/bin/gnome-gestures" && -f "$self_src" ]]; then
+        install -m 755 "$self_src" "$HOME/.local/bin/gnome-gestures"
+    fi
+
+    local kwin_bin
+    kwin_bin="$(detect_kwin_bin)"
+
+    cat > "$SYSTEMD_USER_DIR/gnome-gestures-watch.path" <<EOF
+[Unit]
+Description=Watch KWin updates for GNOME Touchpad Gestures rebuild
+
+[Path]
+PathChanged=${kwin_bin}
+PathChanged=/usr/include/kwin/config-kwin.h
+Unit=gnome-gestures-watch.service
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+
+    cat > "$SYSTEMD_USER_DIR/gnome-gestures-watch.service" <<EOF
+[Unit]
+Description=Auto-rebuild KWin GNOME Touchpad Gestures after KWin update
+After=plasma-kwin_wayland.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/gnome-gestures kontrol
+EOF
+
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    systemctl --user enable --now gnome-gestures-watch.path >/dev/null 2>&1 || true
+}
+
+enable_and_reload_kwin() {
+    echo "==> KWin eklentisi etkinleştiriliyor ve yeniden yükleniyor..."
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file kwinrc --group Plugins --key "${APP_ID}Enabled" true
+        kwriteconfig6 --file kwinrc --group Plugins --key overviewEnabled true
+        kwriteconfig6 --file kwinrc --group Plugins --key slideEnabled true
+    fi
+
+    busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$APP_ID" >/dev/null 2>&1 || true
+    busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || \
+        qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects loadEffect s "$APP_ID" >/dev/null 2>&1 || true
+    busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects reconfigureEffect s "$APP_ID" >/dev/null 2>&1 || true
+}
+
+save_state() {
+    mkdir -p "$STATE_DIR"
+    get_kwin_full_ver > "$STATE_DIR/kwin-version"
+}
+
+is_effect_loaded() {
+    local out
+    out="$(busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects isEffectLoaded s "$APP_ID" 2>/dev/null || true)"
+    [[ "$out" == *"true"* ]]
+}
+
+cmd_kur() {
+    local auto_deps="true"
+    if [[ "${1:-}" == "--no-deps" ]]; then
+        auto_deps="false"
+    fi
+
+    build_and_install_user "$auto_deps"
+    ensure_system_symlinks_and_env
+    install_cli_and_watcher
+    enable_and_reload_kwin
+    save_state
+
+    echo ""
+    echo "==> GNOME Touchpad Gestures başarıyla kuruldu! (KWin: $(get_kwin_full_ver))"
+    if is_effect_loaded; then
+        echo "    Durum: KWin içinde AKTİF ve hemen kullanıma hazır!"
+    else
+        echo "    Not: Yeni eklentinin KWin tarafından tanınması için bir kez oturumu kapatıp açman gerekebilir."
+    fi
+    echo "    Ayarlar: Sistem Ayarları -> Masaüstü Efektleri -> GNOME Touchpad Gestures"
+    echo "    CLI    : gnome-gestures durum | guncelle | ayarlar | kaldir"
+}
+
+cmd_guncelle() {
+    if [[ -d "$SRC_DIR/.git" ]]; then
+        echo "==> GitHub'dan son değişiklikler kontrol ediliyor..."
+        git -C "$SRC_DIR" fetch --depth 1 origin main >/dev/null 2>&1 && \
+            git -C "$SRC_DIR" reset --hard origin/main >/dev/null 2>&1 || true
+    fi
+    build_and_install_user true
+    ensure_system_symlinks_and_env
+    install_cli_and_watcher
+    enable_and_reload_kwin
+    save_state
+    echo "==> GNOME Touchpad Gestures güncellendi (KWin: $(get_kwin_full_ver))."
+}
+
+cmd_kontrol() {
+    mkdir -p "$STATE_DIR"
+    local cur_full prev_full cur_ver hdr_ver user_so abi_ver
+    cur_full="$(get_kwin_full_ver)"
+    cur_ver="$(get_kwin_ver)"
+    prev_full="$(cat "$STATE_DIR/kwin-version" 2>/dev/null || true)"
+    hdr_ver="$(get_kwin_header_ver)"
+    user_so="$(find_user_plugin_so 2>/dev/null || true)"
+    abi_ver="$(get_plugin_abi_ver "$user_so" || true)"
+
+    if [[ "$cur_full" == "$prev_full" && -n "$user_so" && "$abi_ver" == "$cur_ver" ]]; then
+        return 0
+    fi
+
+    if ! has_build_deps; then
+        notify_user "KWin güncellendi ($cur_ver)" "Derleme paketleri eksik. Terminalde 'gnome-gestures guncelle' çalıştırın." critical
+        return 0
+    fi
+
+    if [[ -n "$hdr_ver" && "$hdr_ver" != "$cur_ver" ]]; then
+        notify_user "KWin güncellendi ($cur_ver)" "kwin-devel ($hdr_ver) henüz eşitlenmemiş. Güncelleme sonrası 'gnome-gestures guncelle' çalıştırın." normal
+        return 0
+    fi
+
+    if build_and_install_user false; then
+        enable_and_reload_kwin
+        save_state
+        notify_user "GNOME Touchpad Gestures güncellendi" "Yeni KWin ($cur_ver) için eklenti arka planda otomatik yeniden derlendi." normal
+    else
+        notify_user "KWin güncelleme derlemesi başarısız" "Detay için terminalde 'gnome-gestures guncelle' çalıştırın." critical
+    fi
+}
+
+cmd_durum() {
+    local kver kfull hdr_ver user_so abi_ver sys_plugin_dir loaded watcher
+    kver="$(get_kwin_ver)"
+    kfull="$(get_kwin_full_ver)"
+    hdr_ver="$(get_kwin_header_ver)"
+    user_so="$(find_user_plugin_so 2>/dev/null || true)"
+    abi_ver="$(get_plugin_abi_ver "$user_so" || true)"
+    sys_plugin_dir="$(detect_qt_plugin_dir)"
+
+    if is_effect_loaded; then
+        loaded="AKTİF (KWin içinde yüklü)"
+    else
+        loaded="Yüklü değil"
+    fi
+
+    if systemctl --user is-active gnome-gestures-watch.path >/dev/null 2>&1; then
+        watcher="AKTİF (otomatik KWin güncelleme izleyici)"
+    else
+        watcher="Kapalı"
+    fi
+
+    echo "=== KWin GNOME Touchpad Gestures Durumu ==="
+    echo "KWin sürümü        : ${kfull}"
+    echo "kwin-devel başlık  : ${hdr_ver:-kurulu değil}"
+    echo "Eklenti dosyası    : ${user_so:-yok}"
+    echo "Eklenti ABI sürümü : ${abi_ver:-bilinmiyor} $( [[ "$abi_ver" == "$kver" ]] && echo '[UYUMLU]' || echo '[YENİDEN DERLEME GEREKLİ]' )"
+    echo "Sistem plugin yolu : ${sys_plugin_dir}/kwin/effects/plugins/${APP_ID}.so"
+    echo "KWin çalışma durumu: ${loaded}"
+    echo "Systemd izleyici   : ${watcher}"
+}
+
+cmd_ayarlar() {
+    if command -v kcmshell6 >/dev/null 2>&1; then
+        kcmshell6 kcm_kwin_effects >/dev/null 2>&1 &
+        disown || true
+    else
+        echo "Sistem Ayarları -> Pencere Yönetimi -> Masaüstü Efektleri -> GNOME Touchpad Gestures"
+    fi
+}
+
+cmd_kaldir() {
+    echo "==> GNOME Touchpad Gestures kaldırılıyor..."
+    busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects unloadEffect s "$APP_ID" >/dev/null 2>&1 || true
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file kwinrc --group Plugins --key "${APP_ID}Enabled" false
+    fi
+
+    systemctl --user disable --now gnome-gestures-watch.path >/dev/null 2>&1 || true
+    rm -f "$SYSTEMD_USER_DIR/gnome-gestures-watch.path" "$SYSTEMD_USER_DIR/gnome-gestures-watch.service"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+
+    local sys_plugin_dir
+    sys_plugin_dir="$(detect_qt_plugin_dir)"
+    local sys_effect_link="${sys_plugin_dir}/kwin/effects/plugins/${APP_ID}.so"
+    local sys_kcm_link="${sys_plugin_dir}/kwin/effects/configs/${KCM_ID}.so"
+    if [[ -L "$sys_effect_link" || -f "$sys_effect_link" || -L "$sys_kcm_link" || -f "$sys_kcm_link" ]]; then
+        run_as_root rm -f "$sys_effect_link" "$sys_kcm_link" || true
+    fi
+
+    rm -f "$ENVD_FILE"
+    rm -f "$HOME/.local/lib64/qt6/plugins/kwin/effects/plugins/${APP_ID}.so" \
+          "$HOME/.local/lib64/qt6/plugins/kwin/effects/configs/${KCM_ID}.so" \
+          "$HOME/.local/lib/qt6/plugins/kwin/effects/plugins/${APP_ID}.so" \
+          "$HOME/.local/lib/qt6/plugins/kwin/effects/configs/${KCM_ID}.so" \
+          "$HOME/.local/lib/x86_64-linux-gnu/qt6/plugins/kwin/effects/plugins/${APP_ID}.so" \
+          "$HOME/.local/lib/x86_64-linux-gnu/qt6/plugins/kwin/effects/configs/${KCM_ID}.so"
+    rm -rf "$APP_DATA_DIR" "$STATE_DIR" "$CACHE_HOME/kwin-gnome-gestures"
+    rm -f "$HOME/.local/bin/gnome-gestures"
+
+    busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+    echo "==> Kaldırma tamamlandı."
+}
+
+usage() {
+    cat <<EOF
+Kullanım: gnome-gestures <komut>
+
+Komutlar:
+  kur [--no-deps]   Bağımlılıkları kontrol et, derle, kur, KWin'de aç ve izleyiciyi başlat
+  guncelle          KWin güncellemesi sonrası eklentiyi yeniden derle ve canlı yükle
+  kontrol           (Systemd izleyici) KWin sürümü değiştiyse şifresiz otomatik derle
+  durum             KWin sürümü, ABI uyumu, çalışma ve izleyici durumunu göster
+  ayarlar           Masaüstü Efektleri ayar penceresini aç
+  derleme-hazirla   Dağıtıma uygun KWin/Qt6/KF6 derleme paketlerini kur
+  kaldir            Eklentiyi, izleyiciyi ve tüm dosyaları temizle
+EOF
+}
+
+case "${1:-}" in
+    kur)             shift; cmd_kur "$@" ;;
+    guncelle)        cmd_guncelle ;;
+    kontrol)         cmd_kontrol ;;
+    durum)           cmd_durum ;;
+    ayarlar)         cmd_ayarlar ;;
+    derleme-hazirla) install_build_deps ;;
+    kaldir)          cmd_kaldir ;;
+    -h|--help|"")    usage ;;
+    *)               echo "Bilinmeyen komut: $1" >&2; usage; exit 1 ;;
+esac

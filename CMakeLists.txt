@@ -1,0 +1,54 @@
+cmake_minimum_required(VERSION 3.22)
+project(kwin-gnome-gestures VERSION 1.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(CMAKE_AUTOMOC_MACRO_NAMES
+    "Q_OBJECT"
+    "Q_GADGET"
+    "Q_NAMESPACE"
+    "Q_NAMESPACE_EXPORT"
+    "K_PLUGIN_FACTORY"
+    "K_PLUGIN_CLASS"
+    "K_PLUGIN_FACTORY_WITH_JSON"
+    "K_PLUGIN_CLASS_WITH_JSON"
+    "KWIN_EFFECT_FACTORY"
+    "KWIN_EFFECT_FACTORY_SUPPORTED"
+    "KWIN_EFFECT_FACTORY_ENABLED"
+    "KWIN_EFFECT_FACTORY_SUPPORTED_ENABLED"
+)
+
+set(QT_MIN_VERSION "6.6.0")
+set(KF6_MIN_VERSION "6.0.0")
+
+find_package(ECM ${KF6_MIN_VERSION} REQUIRED NO_MODULE)
+set(CMAKE_MODULE_PATH ${ECM_MODULE_PATH} ${CMAKE_MODULE_PATH})
+
+include(KDEInstallDirs)
+include(KDECMakeSettings)
+include(KDECompilerSettings NO_POLICY_SCOPE)
+include(FeatureSummary)
+
+find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS
+    Core
+    DBus
+    Gui
+    Widgets
+)
+
+find_package(KF6 ${KF6_MIN_VERSION} REQUIRED COMPONENTS
+    Config
+    ConfigWidgets
+    CoreAddons
+    I18n
+    KCMUtils
+    WindowSystem
+)
+
+find_package(KWin REQUIRED)
+
+add_subdirectory(src)
+
+feature_summary(WHAT ALL INCLUDE_QUIET_PACKAGES FATAL_ON_MISSING_REQUIRED_PACKAGES)

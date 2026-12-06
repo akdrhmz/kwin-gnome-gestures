@@ -1,0 +1,6 @@
+File=gnomegestures.kcfg
+ClassName=GnomeGesturesConfig
+NameSpace=KWin
+Singleton=true
+Mutators=true
+SetUserTexts=false

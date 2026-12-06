@@ -1,0 +1,19 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "akdrhmz"
+            }
+        ],
+        "Category": "Window Management",
+        "Description": "GNOME-style 1:1 3-finger touchpad gestures (Overview, Grid, Virtual Desktops), 4-finger window management, and pinch gestures for KWin Wayland",
+        "Description[tr]": "KWin Wayland için GNOME tarzı 1:1 3 parmak dokunmatik yüzey hareketleri (Genel Bakış, Izgara, Sanal Masaüstleri), 4 parmak pencere yönetimi ve kıstırma hareketleri",
+        "EnabledByDefault": true,
+        "Icon": "input-touchpad",
+        "License": "GPL-2.0-or-later",
+        "Name": "GNOME Touchpad Gestures",
+        "Name[tr]": "GNOME Dokunmatik Yüzey Hareketleri",
+        "Version": "1.0.0"
+    },
+    "X-KDE-ConfigModule": "kwin_gnome_gestures_config"
+}

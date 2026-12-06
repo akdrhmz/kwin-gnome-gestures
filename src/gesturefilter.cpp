@@ -13,6 +13,8 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QProcess>
 #include <QScopedValueRollback>
 
@@ -48,15 +50,31 @@ GnomeGesturesFilter::GnomeGesturesFilter()
         if (m_swipeState == SwipeState::Buffering) {
             m_swipeState = SwipeState::ConsumedByHold;
         }
+        recordEvent(QStringLiteral("holdTriggered action=%1").arg(static_cast<int>(m_settings.holdAction)));
         if (m_settings.holdAction != GestureAction::None) {
             executeAction(m_settings.holdAction);
         }
+    });
+
+    m_holdCancelGraceTimer.setSingleShot(true);
+    m_holdCancelGraceTimer.setInterval(45);
+    QObject::connect(&m_holdCancelGraceTimer, &QTimer::timeout, [this]() {
+        if (m_swipeState != SwipeState::Buffering && m_pinchState != PinchState::Buffering) {
+            cancelHoldTimer();
+        }
+    });
+
+    m_volumeFlushTimer.setSingleShot(true);
+    m_volumeFlushTimer.setInterval(45);
+    QObject::connect(&m_volumeFlushTimer, &QTimer::timeout, [this]() {
+        flushPendingVolume();
     });
 }
 
 GnomeGesturesFilter::~GnomeGesturesFilter()
 {
     cancelHoldTimer();
+    m_volumeFlushTimer.stop();
     if (m_liveAltTabActive) {
         endLiveAltTab(true);
     }
@@ -65,10 +83,69 @@ GnomeGesturesFilter::~GnomeGesturesFilter()
 void GnomeGesturesFilter::setSettings(const GestureSettings &settings)
 {
     m_settings = settings;
+    recordEvent(QStringLiteral("reconfigured 3f=%1 4f=%2 4fV=%3 4fH=%4 hold=%5(%6f,%7ms->%8) pinch=%9(%10/%11) appRules=%12")
+                    .arg(m_settings.enableThreeFingerFlow)
+                    .arg(m_settings.enableFourFingerGestures)
+                    .arg(m_settings.fourFingerVerticalMode)
+                    .arg(m_settings.fourFingerHorizontalMode)
+                    .arg(m_settings.enableHoldGesture)
+                    .arg(m_settings.holdFingers)
+                    .arg(m_settings.holdDurationMs)
+                    .arg(static_cast<int>(m_settings.holdAction))
+                    .arg(m_settings.enablePinchGestures)
+                    .arg(static_cast<int>(m_settings.threeFingerPinchInAction))
+                    .arg(static_cast<int>(m_settings.threeFingerPinchOutAction))
+                    .arg(m_settings.enableAppRules));
+}
+
+void GnomeGesturesFilter::recordEvent(const QString &msg)
+{
+    m_recentEvents.append(msg);
+    while (m_recentEvents.size() > 15) {
+        m_recentEvents.removeFirst();
+    }
+}
+
+QString GnomeGesturesFilter::debugStatus() const
+{
+    QStringList lines;
+    lines << QStringLiteral("=== gnome_gestures runtime state ===");
+    lines << QStringLiteral("3fFlow=%1 overview2ndUp=%2 3fDown=%3 singleDesktopH=%4")
+                 .arg(m_settings.enableThreeFingerFlow)
+                 .arg(static_cast<int>(m_settings.overviewSecondUpAction))
+                 .arg(static_cast<int>(m_settings.threeFingerDownAction))
+                 .arg(m_settings.singleDesktopHorizontalMode);
+    lines << QStringLiteral("4fEnabled=%1 4fVertMode=%2 4fHorizMode=%3")
+                 .arg(m_settings.enableFourFingerGestures)
+                 .arg(m_settings.fourFingerVerticalMode)
+                 .arg(m_settings.fourFingerHorizontalMode);
+    lines << QStringLiteral("holdEnabled=%1 fingers=%2 durationMs=%3 action=%4")
+                 .arg(m_settings.enableHoldGesture)
+                 .arg(m_settings.holdFingers)
+                 .arg(m_settings.holdDurationMs)
+                 .arg(static_cast<int>(m_settings.holdAction));
+    lines << QStringLiteral("pinchEnabled=%1 pinchIn=%2 pinchOut=%3")
+                 .arg(m_settings.enablePinchGestures)
+                 .arg(static_cast<int>(m_settings.threeFingerPinchInAction))
+                 .arg(static_cast<int>(m_settings.threeFingerPinchOutAction));
+    lines << QStringLiteral("appRulesEnabled=%1 fingers=%2 mode=%3")
+                 .arg(m_settings.enableAppRules)
+                 .arg(m_settings.appRuleFingers)
+                 .arg(static_cast<int>(m_settings.appRuleHorizontalMode));
+    lines << QStringLiteral("counts: swipes=%1 pinches=%2 holds=%3")
+                 .arg(m_swipeCount)
+                 .arg(m_pinchCount)
+                 .arg(m_holdCount);
+    lines << QStringLiteral("recent events:");
+    for (const QString &ev : m_recentEvents) {
+        lines << QStringLiteral("  - ") + ev;
+    }
+    return lines.join(QLatin1Char('\n'));
 }
 
 void GnomeGesturesFilter::startHoldTimerIfEligible(int fingerCount)
 {
+    m_holdCancelGraceTimer.stop();
     if (!m_settings.enableHoldGesture || m_settings.holdAction == GestureAction::None) {
         return;
     }
@@ -85,6 +162,7 @@ void GnomeGesturesFilter::startHoldTimerIfEligible(int fingerCount)
 
 void GnomeGesturesFilter::cancelHoldTimer()
 {
+    m_holdCancelGraceTimer.stop();
     m_holdTimer.stop();
     m_holdTracking = false;
     m_holdTriggered = false;
@@ -375,6 +453,21 @@ void GnomeGesturesFilter::endLiveAltTab(bool cancel)
 
 void GnomeGesturesFilter::adjustVolumeStep(int deltaPercent)
 {
+    m_pendingVolumeDelta += deltaPercent;
+    if (!m_volumeFlushTimer.isActive()) {
+        flushPendingVolume();
+        m_volumeFlushTimer.start();
+    }
+}
+
+void GnomeGesturesFilter::flushPendingVolume()
+{
+    if (m_pendingVolumeDelta == 0) {
+        return;
+    }
+    const int deltaPercent = std::clamp(m_pendingVolumeDelta, -25, 25);
+    m_pendingVolumeDelta = 0;
+
     const QString sign = (deltaPercent >= 0) ? QStringLiteral("+") : QStringLiteral("-");
     const int mag = std::abs(deltaPercent);
     const QString cmd = QStringLiteral(
@@ -395,35 +488,68 @@ void GnomeGesturesFilter::adjustVolumeStep(int deltaPercent)
 
 void GnomeGesturesFilter::adjustBrightnessStep(int deltaPercent)
 {
-    // Prefer KDE PowerDevil D-Bus (works without root/video group and shows Plasma's native brightness OSD)
-    // Fallback to brightnessctl if PowerDevil is unavailable.
-    const QString cmd = QStringLiteral(
-        "if command -v busctl >/dev/null 2>&1; then "
-        "  cur=$(busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/Actions/BrightnessControl "
-        "    org.kde.Solid.PowerManagement.Actions.BrightnessControl brightness 2>/dev/null | awk '{print $2}'); "
-        "  max=$(busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/Actions/BrightnessControl "
-        "    org.kde.Solid.PowerManagement.Actions.BrightnessControl brightnessMax 2>/dev/null | awk '{print $2}'); "
-        "  if [ -n \"$cur\" ] && [ -n \"$max\" ] && [ \"$max\" -gt 0 ]; then "
-        "    step=$(( (max * %1) / 100 )); "
-        "    [ \"$step\" -eq 0 ] && step=$(( %1 > 0 ? 1 : -1 )); "
-        "    nxt=$(( cur + step )); "
-        "    min_val=$(( max / 100 )); [ \"$min_val\" -lt 1 ] && min_val=1; "
-        "    [ \"$nxt\" -lt \"$min_val\" ] && nxt=$min_val; "
-        "    [ \"$nxt\" -gt \"$max\" ] && nxt=$max; "
-        "    busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/Actions/BrightnessControl "
-        "      org.kde.Solid.PowerManagement.Actions.BrightnessControl setBrightness i \"$nxt\" >/dev/null 2>&1 && exit 0; "
-        "  fi; "
-        "fi; "
-        "if command -v brightnessctl >/dev/null 2>&1; then "
-        "  if [ %1 -ge 0 ]; then brightnessctl -q set %2%%+; else brightnessctl -q set %2%%-; fi; "
-        "  pct=$(brightnessctl -m 2>/dev/null | awk -F, '{gsub(/%%/, \"\", $4); print $4}'); "
-        "  if [ -n \"$pct\" ] && command -v busctl >/dev/null 2>&1; then "
-        "    busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService brightnessChanged i \"$pct\" >/dev/null 2>&1 || true; "
-        "  fi; "
-        "fi")
-                            .arg(deltaPercent)
-                            .arg(std::abs(deltaPercent));
-    QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd});
+    // Native async KDE PowerDevil D-Bus (zero subprocesses, native Plasma brightness OSD)
+    auto applyWithMax = [deltaPercent](int maxVal) {
+        QDBusMessage getCur = QDBusMessage::createMethodCall(
+            QStringLiteral("org.kde.Solid.PowerManagement"),
+            QStringLiteral("/org/kde/Solid/PowerManagement/Actions/BrightnessControl"),
+            QStringLiteral("org.kde.Solid.PowerManagement.Actions.BrightnessControl"),
+            QStringLiteral("brightness"));
+        auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(getCur));
+        QObject::connect(watcher, &QDBusPendingCallWatcher::finished, [watcher, maxVal, deltaPercent]() {
+            QDBusPendingReply<int> reply = *watcher;
+            watcher->deleteLater();
+            if (!reply.isValid() || maxVal <= 0) {
+                return;
+            }
+            const int cur = reply.value();
+            int step = (maxVal * deltaPercent) / 100;
+            if (step == 0) {
+                step = (deltaPercent > 0) ? 1 : -1;
+            }
+            const int minVal = std::max(1, maxVal / 100);
+            const int nextVal = std::clamp(cur + step, minVal, maxVal);
+            QDBusMessage setMsg = QDBusMessage::createMethodCall(
+                QStringLiteral("org.kde.Solid.PowerManagement"),
+                QStringLiteral("/org/kde/Solid/PowerManagement/Actions/BrightnessControl"),
+                QStringLiteral("org.kde.Solid.PowerManagement.Actions.BrightnessControl"),
+                QStringLiteral("setBrightness"));
+            setMsg << nextVal;
+            QDBusConnection::sessionBus().asyncCall(setMsg);
+        });
+    };
+
+    if (m_cachedBrightnessMax > 0) {
+        applyWithMax(m_cachedBrightnessMax);
+        return;
+    }
+
+    QDBusMessage getMax = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.Solid.PowerManagement"),
+        QStringLiteral("/org/kde/Solid/PowerManagement/Actions/BrightnessControl"),
+        QStringLiteral("org.kde.Solid.PowerManagement.Actions.BrightnessControl"),
+        QStringLiteral("brightnessMax"));
+    auto *maxWatcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(getMax));
+    QObject::connect(maxWatcher, &QDBusPendingCallWatcher::finished, [this, maxWatcher, applyWithMax, deltaPercent]() {
+        QDBusPendingReply<int> reply = *maxWatcher;
+        maxWatcher->deleteLater();
+        if (reply.isValid() && reply.value() > 0) {
+            m_cachedBrightnessMax = reply.value();
+            applyWithMax(m_cachedBrightnessMax);
+        } else {
+            // Fallback to brightnessctl on non-PowerDevil setups
+            const QString op = (deltaPercent >= 0) ? QStringLiteral("+") : QStringLiteral("-");
+            const QString cmd = QStringLiteral(
+                "if command -v brightnessctl >/dev/null 2>&1; then "
+                "  brightnessctl -q set %1%%%2; "
+                "  pct=$(brightnessctl -m 2>/dev/null | awk -F, '{gsub(/%%/, \"\", $4); print $4}'); "
+                "  [ -n \"$pct\" ] && busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService brightnessChanged i \"$pct\" >/dev/null 2>&1 || true; "
+                "fi")
+                                    .arg(std::abs(deltaPercent))
+                                    .arg(op);
+            QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd});
+        }
+    });
 }
 
 void GnomeGesturesFilter::beginNativeSwipeForward(int targetFingers, Axis lockedAxis, bool invertDir, qreal sensitivity, std::chrono::microseconds updateTime)
@@ -445,6 +571,8 @@ bool GnomeGesturesFilter::swipeGestureBegin(PointerSwipeGestureBeginEvent *event
     }
 
     resetSwipeState();
+    ++m_swipeCount;
+    recordEvent(QStringLiteral("swipeBegin %1f").arg(event->fingerCount));
 
     const int fingers = event->fingerCount;
     const bool interceptThree = (fingers == 3 && (m_settings.enableThreeFingerFlow || (m_settings.enableAppRules && m_settings.appRuleFingers == 3) || (m_settings.enableHoldGesture && m_settings.holdFingers == 3)));
@@ -810,8 +938,10 @@ bool GnomeGesturesFilter::pinchGestureBegin(PointerPinchGestureBeginEvent *event
     }
 
     resetPinchState();
+    ++m_pinchCount;
+    recordEvent(QStringLiteral("pinchBegin %1f").arg(event->fingerCount));
 
-    if (!m_settings.enablePinchGestures || event->fingerCount != 3) {
+    if (!m_settings.enablePinchGestures || (event->fingerCount != 3 && event->fingerCount != 4)) {
         cancelHoldTimer();
         m_pinchState = PinchState::Passthrough;
         return false;
@@ -880,7 +1010,7 @@ bool GnomeGesturesFilter::pinchGestureUpdate(PointerPinchGestureUpdateEvent *eve
         return false;
 
     case PinchState::Buffering: {
-        if (std::abs(event->scale - 1.0) >= 0.04) {
+        if (std::abs(event->scale - 1.0) >= 0.025) {
             resolveBufferedPinch(event->scale, event->angleDelta, event->delta, event->time);
         } else {
             m_lastPinchScale = event->scale;
@@ -966,6 +1096,8 @@ bool GnomeGesturesFilter::holdGestureBegin(PointerHoldGestureBeginEvent *event)
         return false;
     }
 
+    ++m_holdCount;
+    recordEvent(QStringLiteral("holdBegin %1f").arg(event->fingerCount));
     startHoldTimerIfEligible(event->fingerCount);
     return false;
 }
@@ -974,6 +1106,7 @@ bool GnomeGesturesFilter::holdGestureEnd(PointerHoldGestureEndEvent *event)
 {
     Q_UNUSED(event)
     const bool consumed = m_holdTriggered;
+    recordEvent(QStringLiteral("holdEnd triggered=%1").arg(consumed));
     cancelHoldTimer();
     return consumed;
 }
@@ -981,10 +1114,11 @@ bool GnomeGesturesFilter::holdGestureEnd(PointerHoldGestureEndEvent *event)
 bool GnomeGesturesFilter::holdGestureCancelled(PointerHoldGestureCancelEvent *event)
 {
     Q_UNUSED(event)
-    // Do NOT cancel here when libinput transitions immediately from hold -> swipe/pinch micro-jitter;
-    // real swipe/pinch motion or gesture end will cancel the timer cleanly.
-    if (m_swipeState != SwipeState::Buffering && m_pinchState != PinchState::Buffering) {
-        cancelHoldTimer();
+    // libinput emits holdGestureCancelled right BEFORE swipeGestureBegin/pinchGestureBegin when fingers settle.
+    // Use a 45ms grace window so the hold timer survives that transition if fingers remain within deadzone.
+    recordEvent(QStringLiteral("holdCancel"));
+    if (m_holdTracking && !m_holdTriggered) {
+        m_holdCancelGraceTimer.start();
     }
     return false;
 }
@@ -1022,11 +1156,13 @@ void GnomeGesturesFilter::invokeAppLauncher()
 
 void GnomeGesturesFilter::invokeKRunner()
 {
+    // Use KGlobalAccel's org_kde_krunner_desktop/_launch so KRunner always starts even if not yet running
     QDBusMessage msg = QDBusMessage::createMethodCall(
-        QStringLiteral("org.kde.krunner"),
-        QStringLiteral("/App"),
-        QStringLiteral("org.kde.krunner.App"),
-        QStringLiteral("toggleDisplay"));
+        QStringLiteral("org.kde.kglobalaccel"),
+        QStringLiteral("/component/org_kde_krunner_desktop"),
+        QStringLiteral("org.kde.kglobalaccel.Component"),
+        QStringLiteral("invokeShortcut"));
+    msg << QStringLiteral("_launch");
     QDBusConnection::sessionBus().asyncCall(msg);
 }
 

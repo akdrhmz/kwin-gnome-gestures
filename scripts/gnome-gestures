@@ -439,6 +439,12 @@ cmd_durum() {
     echo "Systemd izleyici   : ${watcher}"
 }
 
+cmd_debug() {
+    local out
+    out="$(busctl --user call org.kde.KWin /Effects org.kde.kwin.Effects debug ss "$APP_ID" "" 2>&1 || true)"
+    printf '%b\n' "$(echo "$out" | sed -E 's/^s "//; s/"$//')"
+}
+
 cmd_ayarlar() {
     if [[ -x "$HOME/.local/bin/gnome-gestures-center" ]]; then
         "$HOME/.local/bin/gnome-gestures-center" >/dev/null 2>&1 &
@@ -615,6 +621,7 @@ Komutlar:
   guncelle          KWin güncellemesi sonrası eklentiyi yeniden derle ve canlı yükle
   kontrol           (Systemd izleyici) KWin sürümü değiştiyse şifresiz otomatik derle
   durum             KWin sürümü, ABI uyumu, çalışma ve izleyici durumunu göster
+  debug             KWin içindeki canlı eklenti ayarlarını ve son touchpad olaylarını göster
   ayarlar           GNOME Touchpad Kontrol Merkezi penceresini aç
   ekler             Ayrı opsiyonel modülleri yönet (karousel | onizleme)
   derleme-hazirla   Dağıtıma uygun KWin/Qt6/KF6 derleme paketlerini kur
@@ -627,6 +634,7 @@ case "${1:-}" in
     guncelle)        cmd_guncelle ;;
     kontrol)         cmd_kontrol ;;
     durum)           cmd_durum ;;
+    debug)           cmd_debug ;;
     ayarlar)         cmd_ayarlar ;;
     ekler)           shift; cmd_ekler "$@" ;;
     derleme-hazirla) install_build_deps ;;

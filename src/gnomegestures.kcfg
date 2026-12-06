@@ -47,9 +47,9 @@
             <default>0</default>
         </entry>
 
-        <!-- 3-Finger Hold Gesture (off by default to avoid swipe jitter conflict) -->
+        <!-- 3-Finger Hold Gesture -->
         <entry name="EnableHoldGesture" type="Bool">
-            <default>false</default>
+            <default>true</default>
         </entry>
         <entry name="HoldFingers" type="Int">
             <default>3</default>

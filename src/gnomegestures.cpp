@@ -70,7 +70,11 @@ void GnomeGesturesEffect::reconfigure(ReconfigureFlags flags)
 
 void GnomeGesturesEffect::loadSettings()
 {
-    GnomeGesturesConfig::self()->read();
+    auto *cfg = GnomeGesturesConfig::self();
+    if (cfg->sharedConfig()) {
+        cfg->sharedConfig()->reparseConfiguration();
+    }
+    cfg->load();
 
     GestureSettings s;
     s.enableThreeFingerFlow = GnomeGesturesConfig::enableThreeFingerFlow();
@@ -137,6 +141,15 @@ bool GnomeGesturesEffect::isActive() const
 int GnomeGesturesEffect::requestedEffectChainPosition() const
 {
     return 1;
+}
+
+QString GnomeGesturesEffect::debug(const QString &parameter) const
+{
+    Q_UNUSED(parameter)
+    if (!m_filter) {
+        return QStringLiteral("filter=null");
+    }
+    return m_filter->debugStatus();
 }
 
 void GnomeGesturesEffect::prePaintScreen(ScreenPrePaintData &data)

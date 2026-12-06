@@ -65,6 +65,7 @@ public:
     ~GnomeGesturesFilter() override;
 
     void setSettings(const GestureSettings &settings);
+    QString debugStatus() const;
 
     bool swipeGestureBegin(PointerSwipeGestureBeginEvent *event) override;
     bool swipeGestureUpdate(PointerSwipeGestureUpdateEvent *event) override;
@@ -142,7 +143,9 @@ private:
     void stepLiveAltTab(bool forward);
     void endLiveAltTab(bool cancel);
     void adjustVolumeStep(int deltaPercent);
+    void flushPendingVolume();
     void adjustBrightnessStep(int deltaPercent);
+    void recordEvent(const QString &msg);
 
     void startHoldTimerIfEligible(int fingerCount);
     void cancelHoldTimer();
@@ -177,8 +180,20 @@ private:
 
     // Hold gesture tracking
     QTimer m_holdTimer;
+    QTimer m_holdCancelGraceTimer;
     bool m_holdTracking = false;
     bool m_holdTriggered = false;
+
+    // Throttled volume & cached brightness
+    QTimer m_volumeFlushTimer;
+    int m_pendingVolumeDelta = 0;
+    int m_cachedBrightnessMax = 0;
+
+    // Diagnostics ring buffer
+    QStringList m_recentEvents;
+    quint64 m_swipeCount = 0;
+    quint64 m_pinchCount = 0;
+    quint64 m_holdCount = 0;
 };
 
 } // namespace KWin

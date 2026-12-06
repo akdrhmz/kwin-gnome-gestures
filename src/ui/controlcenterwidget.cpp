@@ -6,6 +6,9 @@
 #include "../gestureactions.h"
 #include "gnomegesturesconfig.h"
 
+#include <KConfigGroup>
+#include <KSharedConfig>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDBusConnection>
@@ -656,8 +659,9 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         setComboValue(m_fourFingerVertMode, 1); // Live Volume Slider
         setComboValue(m_fourFingerHorizMode, 1); // Live Alt+Tab
 
-        m_enableHold->setChecked(false);
+        m_enableHold->setChecked(true);
         m_holdFingers->setValue(3);
+        m_holdDurationMs->setValue(350);
         setComboValue(m_holdAction, static_cast<int>(GestureAction::KRunner));
 
         m_enablePinch->setChecked(true);
@@ -694,8 +698,9 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         setComboValue(m_fourFingerVertMode, 1); // Live Volume Slider
         setComboValue(m_fourFingerHorizMode, 3); // Live Brightness Slider
 
-        m_enableHold->setChecked(false);
+        m_enableHold->setChecked(true);
         m_holdFingers->setValue(3);
+        m_holdDurationMs->setValue(350);
         setComboValue(m_holdAction, static_cast<int>(GestureAction::KRunner));
 
         m_enablePinch->setChecked(true);
@@ -805,7 +810,11 @@ void ControlCenterWidget::emitChanged()
 void ControlCenterWidget::load()
 {
     m_loading = true;
-    GnomeGesturesConfig::self()->read();
+    auto *cfg = GnomeGesturesConfig::self();
+    if (cfg->sharedConfig()) {
+        cfg->sharedConfig()->reparseConfiguration();
+    }
+    cfg->load();
 
     m_activePreset = GnomeGesturesConfig::activePreset();
     m_presetStatusLabel->setText(trText("Active profile: ", "Aktif profil: ") + m_activePreset.toUpper());
@@ -909,6 +918,21 @@ void ControlCenterWidget::save()
     GnomeGesturesConfig::setInvertHorizontal(m_invertHorizontal->isChecked());
 
     GnomeGesturesConfig::self()->save();
+
+    // Prevent built-in KWin 'scale' open-window effect from fighting our SpringAnimator
+    const bool springOn = m_enableSpring->isChecked();
+    auto kwinCfg = KSharedConfig::openConfig(QStringLiteral("kwinrc"));
+    KConfigGroup pluginsGrp = kwinCfg->group(QStringLiteral("Plugins"));
+    pluginsGrp.writeEntry(QStringLiteral("scaleEnabled"), !springOn);
+    kwinCfg->sync();
+
+    QDBusMessage toggleScale = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.KWin"),
+        QStringLiteral("/Effects"),
+        QStringLiteral("org.kde.kwin.Effects"),
+        springOn ? QStringLiteral("unloadEffect") : QStringLiteral("loadEffect"));
+    toggleScale << QStringLiteral("scale");
+    QDBusConnection::sessionBus().asyncCall(toggleScale);
 
     QDBusMessage msg = QDBusMessage::createMethodCall(
         QStringLiteral("org.kde.KWin"),

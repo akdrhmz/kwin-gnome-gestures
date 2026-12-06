@@ -26,6 +26,7 @@ public:
     void reconfigure(ReconfigureFlags flags) override;
     bool isActive() const override;
     int requestedEffectChainPosition() const override;
+    QString debug(const QString &parameter) const override;
 
     void prePaintScreen(ScreenPrePaintData &data) override;
     void prePaintWindow(RenderView *view, EffectWindow *w, WindowPrePaintData &data) override;

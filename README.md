@@ -39,8 +39,8 @@ Hem **Uygulama Menüsü → GNOME Touchpad Kontrol Merkezi** (bağımsız `gnome
   - **Aşağı:** Overview/Izgara açıkken 1:1 geri kapatır; normal masaüstündeyken Masaüstünü Göster (veya seçtiğin aksiyon).
   - **Sağa / Sola:** 1:1 Sanal Masaüstü geçişi (tek masaüstü varsa Pencere Değiştir veya Canlı Alt+Tab).
 - **4 Parmak Hareketleri (Mod Seçenekli):**
-  - **Dikey mod:** Özel Yukarı/Aşağı (varsayılan: Büyüt / Geri Al-Küçült) **veya** **1:1 Canlı Ses Sürgüsü (Plasma OSD'li)** **veya** **1:1 Canlı Parlaklık Sürgüsü (Plasma OSD'li)**.
-  - **Yatay mod:** Özel Sola/Sağa (varsayılan: Sola/Sağa Yasla) **veya** **Canlı Alt+Tab (Windows 11 Hold-to-Switch: parmağı kaydırırken seç, bırakınca geç)** **veya** **Sürekli Sekme Değiştir**.
+  - **Dikey mod:** Özel Yukarı/Aşağı (varsayılan: Büyüt / Geri Al-Küçült) **veya** **1:1 Canlı Ses Sürgüsü (Plasma OSD'li)** **veya** **1:1 Canlı Parlaklık Sürgüsü (PowerDevil D-Bus + OSD)**.
+  - **Yatay mod:** Özel Sola/Sağa (varsayılan: Sola/Sağa Yasla) **veya** **Canlı Alt+Tab (Windows 11 Hold-to-Switch)** **veya** **Sürekli Sekme Değiştir** **veya** **1:1 Canlı Parlaklık / Ses Sürgüsü** *(böylece 4 parmak dikey Ses + 4 parmak yatay Parlaklık birlikte kullanılabilir)*.
 - **3/4 Parmak Basılı Tutma (Hold Gesture):** Parmağını touchpad'de sabit tutunca (varsayılan 450 ms) KRunner (Spotlight) veya seçtiğin aksiyon açılır.
 - **3 Parmak Kıstırma (Pinch):** İçe kıstırma → 1:1 Genel Bakış; dışa açma → Masaüstünü Göster.
 

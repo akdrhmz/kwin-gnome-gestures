@@ -57,7 +57,7 @@
             <max>4</max>
         </entry>
         <entry name="HoldDurationMs" type="Int">
-            <default>450</default>
+            <default>350</default>
             <min>200</min>
             <max>1200</max>
         </entry>

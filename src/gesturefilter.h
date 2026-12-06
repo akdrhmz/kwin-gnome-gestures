@@ -30,12 +30,12 @@ struct GestureSettings
     GestureAction fourFingerDownAction = GestureAction::RestoreOrMinimize;
     GestureAction fourFingerLeftAction = GestureAction::QuickTileLeft;
     GestureAction fourFingerRightAction = GestureAction::QuickTileRight;
-    int fourFingerVerticalMode = 0;   // 0=Custom Up/Down, 1=Live Volume Slider, 2=Live Brightness Slider
-    int fourFingerHorizontalMode = 0; // 0=Custom Left/Right, 1=Live Alt+Tab, 2=Switch Tabs
+    int fourFingerVerticalMode = 0;   // 0=Custom, 1=Live Volume, 2=Live Brightness
+    int fourFingerHorizontalMode = 0; // 0=Custom, 1=Live Alt+Tab, 2=Switch Tabs, 3=Live Brightness, 4=Live Volume
 
     bool enableHoldGesture = true;
     int holdFingers = 3;
-    int holdDurationMs = 450;
+    int holdDurationMs = 350;
     GestureAction holdAction = GestureAction::KRunner;
 
     bool enablePinchGestures = true;
@@ -85,6 +85,7 @@ private:
         Idle,
         Passthrough,
         Buffering,
+        ConsumedByHold,
         ForwardNative,
         CustomAction,
         LiveAltTab,
@@ -97,7 +98,7 @@ private:
         Idle,
         Passthrough,
         Buffering,
-        ForwardNative,
+        ForwardNativeSwipe,
         CustomAction,
     };
 
@@ -142,6 +143,7 @@ private:
     void adjustVolumeStep(int deltaPercent);
     void adjustBrightnessStep(int deltaPercent);
 
+    void startHoldTimerIfEligible(int fingerCount);
     void cancelHoldTimer();
     void resetSwipeState();
     void resetPinchState();

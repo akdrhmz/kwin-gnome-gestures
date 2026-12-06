@@ -45,6 +45,9 @@ GnomeGesturesFilter::GnomeGesturesFilter()
             return;
         }
         m_holdTriggered = true;
+        if (m_swipeState == SwipeState::Buffering) {
+            m_swipeState = SwipeState::ConsumedByHold;
+        }
         if (m_settings.holdAction != GestureAction::None) {
             executeAction(m_settings.holdAction);
         }
@@ -62,6 +65,22 @@ GnomeGesturesFilter::~GnomeGesturesFilter()
 void GnomeGesturesFilter::setSettings(const GestureSettings &settings)
 {
     m_settings = settings;
+}
+
+void GnomeGesturesFilter::startHoldTimerIfEligible(int fingerCount)
+{
+    if (!m_settings.enableHoldGesture || m_settings.holdAction == GestureAction::None) {
+        return;
+    }
+    if (fingerCount != m_settings.holdFingers) {
+        return;
+    }
+    if (m_holdTracking || m_holdTriggered) {
+        return;
+    }
+    m_holdTracking = true;
+    m_holdTriggered = false;
+    m_holdTimer.start(std::clamp(m_settings.holdDurationMs, 200, 1200));
 }
 
 void GnomeGesturesFilter::cancelHoldTimer()
@@ -350,8 +369,7 @@ void GnomeGesturesFilter::adjustVolumeStep(int deltaPercent)
         "  vol=$(pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | grep -oE '[0-9]+%%' | head -n1 | tr -d '%%'); "
         "fi; "
         "if [ -n \"$vol\" ] && command -v busctl >/dev/null 2>&1; then "
-        "  busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService audioVolumeChanged ii \"$vol\" 100 >/dev/null 2>&1 || "
-        "  busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService volumeChanged i \"$vol\" >/dev/null 2>&1 || true; "
+        "  busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService volumeChanged ii \"$vol\" 100 >/dev/null 2>&1 || true; "
         "fi")
                             .arg(mag)
                             .arg(sign);
@@ -360,18 +378,34 @@ void GnomeGesturesFilter::adjustVolumeStep(int deltaPercent)
 
 void GnomeGesturesFilter::adjustBrightnessStep(int deltaPercent)
 {
-    const QString sign = (deltaPercent >= 0) ? QStringLiteral("+") : QStringLiteral("-");
-    const int mag = std::abs(deltaPercent);
+    // Prefer KDE PowerDevil D-Bus (works without root/video group and shows Plasma's native brightness OSD)
+    // Fallback to brightnessctl if PowerDevil is unavailable.
     const QString cmd = QStringLiteral(
+        "if command -v busctl >/dev/null 2>&1; then "
+        "  cur=$(busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/Actions/BrightnessControl "
+        "    org.kde.Solid.PowerManagement.Actions.BrightnessControl brightness 2>/dev/null | awk '{print $2}'); "
+        "  max=$(busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/Actions/BrightnessControl "
+        "    org.kde.Solid.PowerManagement.Actions.BrightnessControl brightnessMax 2>/dev/null | awk '{print $2}'); "
+        "  if [ -n \"$cur\" ] && [ -n \"$max\" ] && [ \"$max\" -gt 0 ]; then "
+        "    step=$(( (max * %1) / 100 )); "
+        "    [ \"$step\" -eq 0 ] && step=$(( %1 > 0 ? 1 : -1 )); "
+        "    nxt=$(( cur + step )); "
+        "    min_val=$(( max / 100 )); [ \"$min_val\" -lt 1 ] && min_val=1; "
+        "    [ \"$nxt\" -lt \"$min_val\" ] && nxt=$min_val; "
+        "    [ \"$nxt\" -gt \"$max\" ] && nxt=$max; "
+        "    busctl --user call org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/Actions/BrightnessControl "
+        "      org.kde.Solid.PowerManagement.Actions.BrightnessControl setBrightness i \"$nxt\" >/dev/null 2>&1 && exit 0; "
+        "  fi; "
+        "fi; "
         "if command -v brightnessctl >/dev/null 2>&1; then "
-        "  if [ '%2' = '+' ]; then brightnessctl -q set %1%%+; else brightnessctl -q set %1%%-; fi; "
+        "  if [ %1 -ge 0 ]; then brightnessctl -q set %2%%+; else brightnessctl -q set %2%%-; fi; "
         "  pct=$(brightnessctl -m 2>/dev/null | awk -F, '{gsub(/%%/, \"\", $4); print $4}'); "
         "  if [ -n \"$pct\" ] && command -v busctl >/dev/null 2>&1; then "
         "    busctl --user call org.kde.plasmashell /org/kde/osdService org.kde.osdService brightnessChanged i \"$pct\" >/dev/null 2>&1 || true; "
         "  fi; "
         "fi")
-                            .arg(mag)
-                            .arg(sign);
+                            .arg(deltaPercent)
+                            .arg(std::abs(deltaPercent));
     QProcess::startDetached(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), cmd});
 }
 
@@ -393,14 +427,14 @@ bool GnomeGesturesFilter::swipeGestureBegin(PointerSwipeGestureBeginEvent *event
         return false;
     }
 
-    cancelHoldTimer();
     resetSwipeState();
 
     const int fingers = event->fingerCount;
-    const bool interceptThree = (fingers == 3 && (m_settings.enableThreeFingerFlow || (m_settings.enableAppRules && m_settings.appRuleFingers == 3)));
-    const bool interceptFour = (fingers == 4 && (m_settings.enableFourFingerGestures || (m_settings.enableAppRules && m_settings.appRuleFingers == 4)));
+    const bool interceptThree = (fingers == 3 && (m_settings.enableThreeFingerFlow || (m_settings.enableAppRules && m_settings.appRuleFingers == 3) || (m_settings.enableHoldGesture && m_settings.holdFingers == 3)));
+    const bool interceptFour = (fingers == 4 && (m_settings.enableFourFingerGestures || (m_settings.enableAppRules && m_settings.appRuleFingers == 4) || (m_settings.enableHoldGesture && m_settings.holdFingers == 4)));
 
     if (!interceptThree && !interceptFour) {
+        cancelHoldTimer();
         m_swipeState = SwipeState::Passthrough;
         return false;
     }
@@ -408,19 +442,27 @@ bool GnomeGesturesFilter::swipeGestureBegin(PointerSwipeGestureBeginEvent *event
     m_swipeState = SwipeState::Buffering;
     m_origSwipeFingers = fingers;
     m_swipeBeginTime = event->time;
+
+    // Keep/start hold timer while fingers are still within micro-movement deadzone
+    startHoldTimerIfEligible(fingers);
     return true;
 }
 
 void GnomeGesturesFilter::resolveBufferedSwipe(std::chrono::microseconds time)
 {
+    // Real swipe motion started -> cancel hold gesture
+    cancelHoldTimer();
+
     const qreal absX = std::abs(m_accumDelta.x());
     const qreal absY = std::abs(m_accumDelta.y());
     const bool isHorizontal = (absX >= absY);
     const bool isRight = m_settings.invertHorizontal ? (m_accumDelta.x() < 0.0) : (m_accumDelta.x() > 0.0);
     const bool isUp = m_settings.invertVertical ? (m_accumDelta.y() > 0.0) : (m_accumDelta.y() < 0.0);
 
-    // Per-application horizontal override (e.g. browser/editor tab switching or back/forward)
-    if (isHorizontal && m_origSwipeFingers == m_settings.appRuleFingers && activeWindowMatchesAppRule()) {
+    // Per-application horizontal override (skip if 4-finger horizontal is dedicated to live volume/brightness slider)
+    const bool fourHorizIsSlider = (m_origSwipeFingers == 4 && m_settings.enableFourFingerGestures
+                                    && (m_settings.fourFingerHorizontalMode == 3 || m_settings.fourFingerHorizontalMode == 4));
+    if (isHorizontal && !fourHorizIsSlider && m_origSwipeFingers == m_settings.appRuleFingers && activeWindowMatchesAppRule()) {
         if (m_settings.appRuleHorizontalMode == AppRuleMode::SwitchTabs) {
             m_swipeState = SwipeState::LiveTabSwitch;
             m_lockedAxis = Axis::Horizontal;
@@ -536,6 +578,18 @@ void GnomeGesturesFilter::resolveBufferedSwipe(std::chrono::microseconds time)
                 m_sliderAccum = m_settings.invertHorizontal ? -m_accumDelta.x() : m_accumDelta.x();
                 return;
             }
+            if (m_settings.fourFingerHorizontalMode == 3) {
+                m_swipeState = SwipeState::LiveBrightness;
+                m_lockedAxis = Axis::Horizontal;
+                m_sliderAccum = m_settings.invertHorizontal ? -m_accumDelta.x() : m_accumDelta.x();
+                return;
+            }
+            if (m_settings.fourFingerHorizontalMode == 4) {
+                m_swipeState = SwipeState::LiveVolume;
+                m_lockedAxis = Axis::Horizontal;
+                m_sliderAccum = m_settings.invertHorizontal ? -m_accumDelta.x() : m_accumDelta.x();
+                return;
+            }
         }
 
         const GestureAction action = isHorizontal
@@ -595,6 +649,9 @@ bool GnomeGesturesFilter::swipeGestureUpdate(PointerSwipeGestureUpdateEvent *eve
         return true;
     }
 
+    case SwipeState::ConsumedByHold:
+        return true;
+
     case SwipeState::ForwardNative:
         forwardSwipeUpdate(transformSwipeDelta(event->delta), event->time);
         return true;
@@ -615,8 +672,10 @@ bool GnomeGesturesFilter::swipeGestureUpdate(PointerSwipeGestureUpdateEvent *eve
     }
 
     case SwipeState::LiveVolume: {
-        const qreal dy = m_settings.invertVertical ? event->delta.y() : -event->delta.y();
-        m_sliderAccum += dy;
+        const qreal d = (m_lockedAxis == Axis::Horizontal)
+            ? (m_settings.invertHorizontal ? -event->delta.x() : event->delta.x())
+            : (m_settings.invertVertical ? event->delta.y() : -event->delta.y());
+        m_sliderAccum += d;
         const qreal step = std::max<qreal>(10.0, m_settings.sliderStepDistance);
         while (m_sliderAccum >= step) {
             m_sliderAccum -= step;
@@ -630,8 +689,10 @@ bool GnomeGesturesFilter::swipeGestureUpdate(PointerSwipeGestureUpdateEvent *eve
     }
 
     case SwipeState::LiveBrightness: {
-        const qreal dy = m_settings.invertVertical ? event->delta.y() : -event->delta.y();
-        m_sliderAccum += dy;
+        const qreal d = (m_lockedAxis == Axis::Horizontal)
+            ? (m_settings.invertHorizontal ? -event->delta.x() : event->delta.x())
+            : (m_settings.invertVertical ? event->delta.y() : -event->delta.y());
+        m_sliderAccum += d;
         const qreal step = std::max<qreal>(10.0, m_settings.sliderStepDistance);
         while (m_sliderAccum >= step) {
             m_sliderAccum -= step;
@@ -684,6 +745,7 @@ bool GnomeGesturesFilter::swipeGestureEnd(PointerSwipeGestureEndEvent *event)
     }
 
     const SwipeState state = m_swipeState;
+    cancelHoldTimer();
     if (state == SwipeState::Idle || state == SwipeState::Passthrough) {
         resetSwipeState();
         return false;
@@ -706,6 +768,7 @@ bool GnomeGesturesFilter::swipeGestureCancelled(PointerSwipeGestureCancelEvent *
     }
 
     const SwipeState state = m_swipeState;
+    cancelHoldTimer();
     if (state == SwipeState::Idle || state == SwipeState::Passthrough) {
         resetSwipeState();
         return false;
@@ -727,10 +790,10 @@ bool GnomeGesturesFilter::pinchGestureBegin(PointerPinchGestureBeginEvent *event
         return false;
     }
 
-    cancelHoldTimer();
     resetPinchState();
 
     if (!m_settings.enablePinchGestures || event->fingerCount != 3) {
+        cancelHoldTimer();
         m_pinchState = PinchState::Passthrough;
         return false;
     }
@@ -739,25 +802,48 @@ bool GnomeGesturesFilter::pinchGestureBegin(PointerPinchGestureBeginEvent *event
     m_origPinchFingers = event->fingerCount;
     m_lastPinchScale = 1.0;
     m_pinchBeginTime = event->time;
+    // Keep/start hold timer if fingers rest before pinching
+    startHoldTimerIfEligible(event->fingerCount);
     return true;
 }
 
 void GnomeGesturesFilter::resolveBufferedPinch(qreal scale, qreal angleDelta, const QPointF &delta, std::chrono::microseconds time)
 {
+    Q_UNUSED(angleDelta)
+    Q_UNUSED(delta)
+    cancelHoldTimer();
+
     const bool isPinchIn = (scale < 1.0);
+    const bool overviewOpen = isOverviewActive();
+
+    // If Overview is currently open, pinching out smoothly closes Overview 1:1
+    if (!isPinchIn && overviewOpen) {
+        m_pinchState = PinchState::ForwardNativeSwipe;
+        forwardSwipeBegin(4, m_pinchBeginTime);
+        const qreal dy = (scale - 1.0) * 480.0;
+        forwardSwipeUpdate(QPointF(0.0, dy), time);
+        m_lastPinchScale = scale;
+        return;
+    }
+
     const GestureAction action = isPinchIn
         ? m_settings.threeFingerPinchInAction
         : m_settings.threeFingerPinchOutAction;
 
     if (action == GestureAction::NativeOverview1to1 || action == GestureAction::NativeGrid1to1) {
-        m_pinchState = PinchState::ForwardNative;
-        forwardPinchBegin(4, m_pinchBeginTime);
-        forwardPinchUpdate(scale, angleDelta, delta, time);
+        // Map pinch scale directly into KWin's reliable 1:1 4-finger vertical Overview swipe:
+        // scale < 1.0 (pinch in) => negative dy (swipe up => open Overview 1:1)
+        m_pinchState = PinchState::ForwardNativeSwipe;
+        forwardSwipeBegin(4, m_pinchBeginTime);
+        const qreal dy = (scale - 1.0) * 480.0;
+        forwardSwipeUpdate(QPointF(0.0, dy), time);
+        m_lastPinchScale = scale;
         return;
     }
 
     m_pinchState = PinchState::CustomAction;
     m_pendingPinchAction = action;
+    m_lastPinchScale = scale;
 }
 
 bool GnomeGesturesFilter::pinchGestureUpdate(PointerPinchGestureUpdateEvent *event)
@@ -772,16 +858,21 @@ bool GnomeGesturesFilter::pinchGestureUpdate(PointerPinchGestureUpdateEvent *eve
         return false;
 
     case PinchState::Buffering: {
-        m_lastPinchScale = event->scale;
         if (std::abs(event->scale - 1.0) >= 0.04) {
             resolveBufferedPinch(event->scale, event->angleDelta, event->delta, event->time);
+        } else {
+            m_lastPinchScale = event->scale;
         }
         return true;
     }
 
-    case PinchState::ForwardNative:
-        forwardPinchUpdate(event->scale, event->angleDelta, event->delta, event->time);
+    case PinchState::ForwardNativeSwipe: {
+        const qreal deltaScale = event->scale - m_lastPinchScale;
+        m_lastPinchScale = event->scale;
+        const qreal dy = deltaScale * 480.0;
+        forwardSwipeUpdate(QPointF(0.0, dy), event->time);
         return true;
+    }
 
     case PinchState::CustomAction: {
         m_lastPinchScale = event->scale;
@@ -805,13 +896,14 @@ bool GnomeGesturesFilter::pinchGestureEnd(PointerPinchGestureEndEvent *event)
     }
 
     const PinchState state = m_pinchState;
+    cancelHoldTimer();
     if (state == PinchState::Idle || state == PinchState::Passthrough) {
         resetPinchState();
         return false;
     }
 
-    if (state == PinchState::ForwardNative) {
-        forwardPinchEnd(event->time);
+    if (state == PinchState::ForwardNativeSwipe) {
+        forwardSwipeEnd(event->time);
     }
 
     resetPinchState();
@@ -825,13 +917,14 @@ bool GnomeGesturesFilter::pinchGestureCancelled(PointerPinchGestureCancelEvent *
     }
 
     const PinchState state = m_pinchState;
+    cancelHoldTimer();
     if (state == PinchState::Idle || state == PinchState::Passthrough) {
         resetPinchState();
         return false;
     }
 
-    if (state == PinchState::ForwardNative) {
-        forwardPinchCancel(event->time);
+    if (state == PinchState::ForwardNativeSwipe) {
+        forwardSwipeCancel(event->time);
     }
 
     resetPinchState();
@@ -843,19 +936,9 @@ bool GnomeGesturesFilter::holdGestureBegin(PointerHoldGestureBeginEvent *event)
     if (m_forwarding || !event) {
         return false;
     }
-    cancelHoldTimer();
 
-    if (!m_settings.enableHoldGesture || m_settings.holdAction == GestureAction::None) {
-        return false;
-    }
-    if (event->fingerCount != m_settings.holdFingers) {
-        return false;
-    }
-
-    m_holdTracking = true;
-    m_holdTriggered = false;
-    m_holdTimer.start(std::clamp(m_settings.holdDurationMs, 200, 1200));
-    return false; // Let apps still observe normal hold cancellation if user starts swiping
+    startHoldTimerIfEligible(event->fingerCount);
+    return false;
 }
 
 bool GnomeGesturesFilter::holdGestureEnd(PointerHoldGestureEndEvent *event)
@@ -869,7 +952,11 @@ bool GnomeGesturesFilter::holdGestureEnd(PointerHoldGestureEndEvent *event)
 bool GnomeGesturesFilter::holdGestureCancelled(PointerHoldGestureCancelEvent *event)
 {
     Q_UNUSED(event)
-    cancelHoldTimer();
+    // Do NOT cancel here when libinput transitions immediately from hold -> swipe/pinch micro-jitter;
+    // real swipe/pinch motion or gesture end will cancel the timer cleanly.
+    if (m_swipeState != SwipeState::Buffering && m_pinchState != PinchState::Buffering) {
+        cancelHoldTimer();
+    }
     return false;
 }
 
@@ -903,7 +990,7 @@ void GnomeGesturesFilter::invokeKRunner()
         QStringLiteral("org.kde.krunner"),
         QStringLiteral("/App"),
         QStringLiteral("org.kde.krunner.App"),
-        QStringLiteral("display"));
+        QStringLiteral("toggleDisplay"));
     QDBusConnection::sessionBus().asyncCall(msg);
 }
 

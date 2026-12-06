@@ -365,6 +365,8 @@ QWidget *ControlCenterWidget::buildTouchpadTab()
     m_fourFingerHorizMode->addItem(trText("Custom Left / Right Actions", "Özel Sola / Sağa Aksiyonları"), 0);
     m_fourFingerHorizMode->addItem(trText("Live Alt+Tab (Windows 11 Hold-to-Switch)", "Canlı Alt+Tab (Windows 11 Sürükleyerek Seç)"), 1);
     m_fourFingerHorizMode->addItem(trText("Continuous Tab Switching (Ctrl+Tab)", "Sürekli Sekme Değiştir (Ctrl+Tab)"), 2);
+    m_fourFingerHorizMode->addItem(trText("1:1 Live Brightness Slider (with OSD)", "1:1 Canlı Parlaklık Sürgüsü (OSD Göstergeli)"), 3);
+    m_fourFingerHorizMode->addItem(trText("1:1 Live Volume Slider (with OSD)", "1:1 Canlı Ses Sürgüsü (OSD Göstergeli)"), 4);
     fourForm->addRow(trText("4-finger horizontal mode:", "4 parmak yatay modu:"), m_fourFingerHorizMode);
 
     m_fourFingerLeft = new QComboBox(fourGroup);

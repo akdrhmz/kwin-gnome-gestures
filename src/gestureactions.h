@@ -32,6 +32,12 @@ enum class GestureAction : int {
     SwitchTabPrev = 21,
     NavigateBack = 22,
     NavigateForward = 23,
+    CenterWindow = 24,
+    QuickTileTop = 25,
+    QuickTileBottom = 26,
+    MediaPlayPause = 27,
+    MediaNext = 28,
+    MediaPrev = 29,
 };
 
 enum class AppRuleMode : int {

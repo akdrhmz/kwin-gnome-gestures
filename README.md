@@ -1,4 +1,4 @@
-# KWin GNOME Touchpad Gestures & Kontrol Merkezi (`v2.2`)
+# KWin GNOME Touchpad Gestures & Kontrol Merkezi (`v2.4`)
 
 KDE Plasma 6 (**Wayland**) için **tek çatı altında**, dağınık eklenti kalabalığı olmadan çalışan yerel **KWin C++ eklentisi**, **5 sekmeli Kontrol Merkezi (`gnome-gestures-center`)**, **Sistem Ayarları (KCM) modülü** ve **şifresiz otomatik KWin güncelleme izleyicisi**.
 

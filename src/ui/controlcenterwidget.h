@@ -11,6 +11,7 @@ class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
 class QSpinBox;
 
@@ -42,8 +43,11 @@ private:
 
     void applyPreset(const QString &presetId);
     void updateEnabledStates();
+    void updateConflictWarnings();
+    void refreshDiagnostics();
     void refreshExtrasStatus();
-    void runExtraCommand(const QStringList &args);
+    void runExtraCommand(const QStringList &args, bool isQuickLook);
+    void onManualControlEdited();
     void emitChanged();
 
     static void populateActionCombo(QComboBox *combo, bool includeNative1to1);
@@ -52,8 +56,9 @@ private:
 
     QString m_activePreset = QStringLiteral("gnome");
     QLabel *m_presetStatusLabel = nullptr;
+    QLabel *m_conflictBanner = nullptr;
 
-    // Overview tab master switches (synced with detail checkboxes)
+    // Overview tab master switches
     QCheckBox *m_enableThreeFinger = nullptr;
     QCheckBox *m_enableFourFinger = nullptr;
     QCheckBox *m_enableHold = nullptr;
@@ -108,6 +113,10 @@ private:
     QCheckBox *m_invertVertical = nullptr;
     QCheckBox *m_invertHorizontal = nullptr;
 
+    // Live Diagnostics UI
+    QPlainTextEdit *m_diagnosticsView = nullptr;
+    QPushButton *m_refreshDiagBtn = nullptr;
+
     // Optional Extras UI
     QLabel *m_karouselStatus = nullptr;
     QPushButton *m_karouselInstallBtn = nullptr;
@@ -118,6 +127,8 @@ private:
     QLabel *m_quickLookStatus = nullptr;
     QPushButton *m_quickLookInstallBtn = nullptr;
 
+    bool m_karouselActive = false;
+    bool m_loadedSpringState = false;
     bool m_loading = false;
 };
 

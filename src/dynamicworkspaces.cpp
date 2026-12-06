@@ -4,6 +4,7 @@
 */
 #include "dynamicworkspaces.h"
 
+#include <kwin/effect/effecthandler.h>
 #include <kwin/virtualdesktops.h>
 #include <kwin/window.h>
 #include <kwin/workspace.h>
@@ -18,7 +19,7 @@ DynamicWorkspaces::DynamicWorkspaces(QObject *parent)
     : QObject(parent)
 {
     m_timer.setSingleShot(true);
-    m_timer.setInterval(350);
+    m_timer.setInterval(400);
     connect(&m_timer, &QTimer::timeout, this, &DynamicWorkspaces::reconcile);
 }
 
@@ -35,6 +36,7 @@ void DynamicWorkspaces::configure(bool enabled, int minDesktops, int maxDesktops
     }
 
     m_enabled = enabled;
+    m_deferredByFullscreen = false;
     if (m_enabled) {
         connectSignals();
         scheduleReconcile();
@@ -63,9 +65,11 @@ void DynamicWorkspaces::connectSignals()
     connect(ws, &Workspace::windowRemoved, this, [this](Window *) {
         scheduleReconcile();
     });
-    connect(vdm, &VirtualDesktopManager::currentChanged, this, [this]() {
-        scheduleReconcile();
-    });
+    connect(vdm, &VirtualDesktopManager::currentChanged, this, &DynamicWorkspaces::scheduleReconcile);
+    if (effects) {
+        connect(effects, &EffectsHandler::hasActiveFullScreenEffectChanged,
+                this, &DynamicWorkspaces::onFullScreenEffectChanged, Qt::UniqueConnection);
+    }
 
     for (Window *w : ws->windows()) {
         attachWindow(w);
@@ -87,6 +91,9 @@ void DynamicWorkspaces::disconnectSignals()
     if (auto *vdm = VirtualDesktopManager::self()) {
         disconnect(vdm, nullptr, this, nullptr);
     }
+    if (effects) {
+        disconnect(effects, nullptr, this, nullptr);
+    }
 }
 
 void DynamicWorkspaces::attachWindow(Window *window)
@@ -95,6 +102,17 @@ void DynamicWorkspaces::attachWindow(Window *window)
         return;
     }
     connect(window, &Window::desktopsChanged, this, &DynamicWorkspaces::scheduleReconcile, Qt::UniqueConnection);
+}
+
+void DynamicWorkspaces::onFullScreenEffectChanged()
+{
+    if (!m_enabled) {
+        return;
+    }
+    if (effects && !effects->hasActiveFullScreenEffect() && m_deferredByFullscreen) {
+        m_deferredByFullscreen = false;
+        scheduleReconcile();
+    }
 }
 
 void DynamicWorkspaces::scheduleReconcile()
@@ -124,6 +142,12 @@ void DynamicWorkspaces::reconcile()
     if (!m_enabled) {
         return;
     }
+    // Defer workspace mutations while Overview / GridView / WindowView is open so the UI never jumps mid-gesture
+    if (effects && effects->hasActiveFullScreenEffect()) {
+        m_deferredByFullscreen = true;
+        return;
+    }
+
     auto *ws = workspace();
     auto *vdm = VirtualDesktopManager::self();
     if (!ws || !vdm) {
@@ -135,7 +159,6 @@ void DynamicWorkspaces::reconcile()
         return;
     }
 
-    // Track which desktops have at least one managed window
     QSet<VirtualDesktop *> occupied;
     for (Window *w : ws->windows()) {
         if (!isManagedWindow(w)) {
@@ -159,15 +182,32 @@ void DynamicWorkspaces::reconcile()
         return;
     }
 
-    // 2. GNOME rule: if the last desktop is occupied and count < max, append 1 empty desktop
+    // 2. Remove empty intermediate desktops (excluding the current desktop and keeping 1 trailing spare)
+    VirtualDesktop *current = vdm->currentDesktop();
+    for (int i = desktops.size() - 2; i >= 0; --i) {
+        if (static_cast<int>(desktops.size()) <= m_minDesktops) {
+            break;
+        }
+        VirtualDesktop *vd = desktops.at(i);
+        if (vd != current && !occupied.contains(vd)) {
+            vdm->removeVirtualDesktop(vd);
+            desktops = vdm->desktops();
+        }
+    }
+
+    if (desktops.isEmpty()) {
+        return;
+    }
+
+    // 3. GNOME rule: if the last desktop is occupied and count < max, append 1 empty desktop
     VirtualDesktop *last = desktops.last();
     if (occupied.contains(last) && static_cast<int>(desktops.size()) < m_maxDesktops) {
         vdm->createVirtualDesktop(desktops.size());
         return;
     }
 
-    // 3. Remove trailing empty desktops beyond (last occupied + 1 empty), never removing the current desktop
-    VirtualDesktop *current = vdm->currentDesktop();
+    // 4. Trim extra trailing empty desktops beyond (last occupied + 1 empty), never removing current
+    current = vdm->currentDesktop();
     while (static_cast<int>(desktops.size()) > m_minDesktops && desktops.size() >= 2) {
         VirtualDesktop *tail = desktops.last();
         VirtualDesktop *beforeTail = desktops.at(desktops.size() - 2);

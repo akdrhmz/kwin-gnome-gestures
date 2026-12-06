@@ -38,11 +38,13 @@ void SpringAnimator::configure(bool enabled, int durationMs, qreal overshoot)
         m_connected = true;
         connect(effects, &EffectsHandler::windowAdded, this, [this](EffectWindow *w) {
             attachWindow(w);
-            startAnimation(w);
+            startAnimation(w, WindowAddedGrabRole);
         });
         connect(effects, &EffectsHandler::windowDeleted, this, [this](EffectWindow *w) {
             m_animations.remove(w);
         });
+        connect(effects, &EffectsHandler::hasActiveFullScreenEffectChanged,
+                this, &SpringAnimator::onFullScreenEffectChanged, Qt::UniqueConnection);
         for (EffectWindow *w : effects->stackingOrder()) {
             attachWindow(w);
         }
@@ -54,7 +56,7 @@ void SpringAnimator::configure(bool enabled, int durationMs, qreal overshoot)
                 disconnect(w, nullptr, this, nullptr);
             }
         }
-        m_animations.clear();
+        clearAllAnimations();
     }
 }
 
@@ -63,16 +65,47 @@ void SpringAnimator::attachWindow(EffectWindow *w)
     if (!w || !m_connected) {
         return;
     }
-    connect(w, &EffectWindow::minimizedChanged, this, [this](EffectWindow *win) {
-        if (win && !win->isMinimized()) {
-            startAnimation(win);
+    connect(w, &EffectWindow::minimizedChanged,
+            this, &SpringAnimator::onWindowMinimizedChanged, Qt::UniqueConnection);
+}
+
+void SpringAnimator::onWindowMinimizedChanged(EffectWindow *w)
+{
+    if (w && !w->isMinimized()) {
+        startAnimation(w, WindowUnminimizedGrabRole);
+    }
+}
+
+void SpringAnimator::onFullScreenEffectChanged()
+{
+    if (effects && effects->hasActiveFullScreenEffect()) {
+        clearAllAnimations();
+    }
+}
+
+void SpringAnimator::clearAllAnimations()
+{
+    for (auto it = m_animations.begin(); it != m_animations.end(); ++it) {
+        EffectWindow *w = it.key();
+        const int role = it.value().grabRole;
+        if (w && m_ownerEffect && role > 0
+            && w->data(role).value<void *>() == static_cast<void *>(m_ownerEffect)) {
+            w->setData(role, QVariant());
+            w->addRepaintFull();
         }
-    }, Qt::UniqueConnection);
+    }
+    m_animations.clear();
 }
 
 bool SpringAnimator::isActive() const
 {
-    return m_enabled && !m_animations.isEmpty();
+    if (!m_enabled || m_animations.isEmpty()) {
+        return false;
+    }
+    if (effects && effects->hasActiveFullScreenEffect()) {
+        return false;
+    }
+    return true;
 }
 
 bool SpringAnimator::shouldAnimate(EffectWindow *w) const
@@ -80,37 +113,43 @@ bool SpringAnimator::shouldAnimate(EffectWindow *w) const
     if (!w || !m_enabled) {
         return false;
     }
+    if (effects && (effects->hasActiveFullScreenEffect() || effects->isScreenLocked())) {
+        return false;
+    }
+    if (w->isUserMove() || w->isUserResize() || w->isFullScreen()) {
+        return false;
+    }
     if (w->isDesktop() || w->isDock() || w->isPopupWindow() || w->isTooltip()
         || w->isMenu() || w->isDropdownMenu() || w->isSplash()
-        || w->isNotification() || w->isOnScreenDisplay()) {
+        || w->isNotification() || w->isOnScreenDisplay() || w->isOutline() || w->isLockScreen()) {
         return false;
     }
     return w->isNormalWindow() || w->isDialog();
 }
 
-void SpringAnimator::startAnimation(EffectWindow *w)
+void SpringAnimator::startAnimation(EffectWindow *w, int grabRole)
 {
     if (!shouldAnimate(w)) {
         return;
     }
-    // Respect windows already grabbed by another open-animation effect, and claim grab to avoid double-scaling
-    const QVariant existingGrab = w->data(WindowAddedGrabRole);
+    // Respect windows already grabbed by another open/unminimize animation effect
+    const QVariant existingGrab = w->data(grabRole);
     if (existingGrab.isValid() && existingGrab.value<void *>() != static_cast<void *>(m_ownerEffect)) {
         return;
     }
     if (m_ownerEffect) {
-        w->setData(WindowAddedGrabRole, QVariant::fromValue(static_cast<void *>(m_ownerEffect)));
+        w->setData(grabRole, QVariant::fromValue(static_cast<void *>(m_ownerEffect)));
     }
     AnimState state;
     state.timer.start();
     state.progress = 0.0;
+    state.grabRole = grabRole;
     m_animations.insert(w, state);
     w->addRepaintFull();
 }
 
 qreal SpringAnimator::evaluateSpringScale(qreal t) const
 {
-    // Underdamped spring curve starting at 0.88 and smoothly overshooting to m_overshoot before settling at 1.0
     const qreal clamped = std::clamp(t, 0.0, 1.0);
     if (clamped >= 1.0) {
         return 1.0;
@@ -128,14 +167,33 @@ void SpringAnimator::prePaintScreen(ScreenPrePaintData &data)
         return;
     }
 
-    const qreal duration = std::max<qreal>(80.0, static_cast<qreal>(m_durationMs) * (effects ? std::max<qreal>(0.1, effects->animationTimeFactor()) : 1.0));
+    if (effects && effects->hasActiveFullScreenEffect()) {
+        clearAllAnimations();
+        return;
+    }
+
+    const qreal duration = std::max<qreal>(
+        80.0,
+        static_cast<qreal>(m_durationMs) * (effects ? std::max<qreal>(0.1, effects->animationTimeFactor()) : 1.0));
     auto it = m_animations.begin();
     while (it != m_animations.end()) {
+        EffectWindow *w = it.key();
+        if (!w || w->isUserMove() || w->isUserResize()) {
+            if (w && m_ownerEffect && it.value().grabRole > 0
+                && w->data(it.value().grabRole).value<void *>() == static_cast<void *>(m_ownerEffect)) {
+                w->setData(it.value().grabRole, QVariant());
+            }
+            it = m_animations.erase(it);
+            continue;
+        }
+
         const qreal elapsed = static_cast<qreal>(it.value().timer.elapsed());
         it.value().progress = std::clamp(elapsed / duration, 0.0, 1.0);
         if (it.value().progress >= 1.0) {
-            if (it.key() && m_ownerEffect && it.key()->data(WindowAddedGrabRole).value<void *>() == static_cast<void *>(m_ownerEffect)) {
-                it.key()->setData(WindowAddedGrabRole, QVariant());
+            const int role = it.value().grabRole;
+            if (m_ownerEffect && role > 0
+                && w->data(role).value<void *>() == static_cast<void *>(m_ownerEffect)) {
+                w->setData(role, QVariant());
             }
             it = m_animations.erase(it);
         } else {

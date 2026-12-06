@@ -31,14 +31,20 @@ public:
     void paintWindow(EffectWindow *w, WindowPaintData &data);
     void postPaintScreen();
 
+private Q_SLOTS:
+    void onWindowMinimizedChanged(KWin::EffectWindow *w);
+    void onFullScreenEffectChanged();
+
 private:
     struct AnimState {
         QElapsedTimer timer;
         qreal progress = 0.0;
+        int grabRole = 0;
     };
 
     void attachWindow(EffectWindow *w);
-    void startAnimation(EffectWindow *w);
+    void startAnimation(EffectWindow *w, int grabRole);
+    void clearAllAnimations();
     bool shouldAnimate(EffectWindow *w) const;
     qreal evaluateSpringScale(qreal t) const;
 

@@ -22,16 +22,20 @@ public:
 
     void configure(bool enabled, int minDesktops, int maxDesktops);
 
+private Q_SLOTS:
+    void scheduleReconcile();
+    void onFullScreenEffectChanged();
+
 private:
     void connectSignals();
     void disconnectSignals();
     void attachWindow(Window *window);
-    void scheduleReconcile();
     void reconcile();
     bool isManagedWindow(const Window *window) const;
 
     bool m_enabled = false;
     bool m_connected = false;
+    bool m_deferredByFullscreen = false;
     int m_minDesktops = 2;
     int m_maxDesktops = 8;
     QTimer m_timer;

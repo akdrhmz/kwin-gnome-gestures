@@ -14,8 +14,10 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
+#include <QDBusReply>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -23,6 +25,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
@@ -75,6 +78,7 @@ ControlCenterWidget::ControlCenterWidget(QWidget *parent)
     buildUi();
     load();
     refreshExtrasStatus();
+    refreshDiagnostics();
 }
 
 void ControlCenterWidget::populateActionCombo(QComboBox *combo, bool includeNative1to1)
@@ -91,9 +95,12 @@ void ControlCenterWidget::populateActionCombo(QComboBox *combo, bool includeNati
     combo->addItem(trText("Open KRunner (Spotlight)", "KRunner Arama Aç (Spotlight)"), static_cast<int>(GestureAction::KRunner));
     combo->addItem(trText("Maximize Window", "Pencereyi Büyüt"), static_cast<int>(GestureAction::MaximizeWindow));
     combo->addItem(trText("Restore / Minimize Window", "Pencereyi Geri Al / Küçült"), static_cast<int>(GestureAction::RestoreOrMinimize));
+    combo->addItem(trText("Center Window", "Pencereyi Ortala"), static_cast<int>(GestureAction::CenterWindow));
     combo->addItem(trText("Toggle Fullscreen", "Tam Ekran Aç/Kapat"), static_cast<int>(GestureAction::FullscreenWindow));
     combo->addItem(trText("Quick Tile Left", "Pencereyi Sola Yasla"), static_cast<int>(GestureAction::QuickTileLeft));
     combo->addItem(trText("Quick Tile Right", "Pencereyi Sağa Yasla"), static_cast<int>(GestureAction::QuickTileRight));
+    combo->addItem(trText("Quick Tile Top", "Pencereyi Üste Yasla"), static_cast<int>(GestureAction::QuickTileTop));
+    combo->addItem(trText("Quick Tile Bottom", "Pencereyi Alta Yasla"), static_cast<int>(GestureAction::QuickTileBottom));
     combo->addItem(trText("Move Window to Previous Desktop", "Pencereyi Önceki Masaüstüne Taşı"), static_cast<int>(GestureAction::WindowToPrevDesktop));
     combo->addItem(trText("Move Window to Next Desktop", "Pencereyi Sonraki Masaüstüne Taşı"), static_cast<int>(GestureAction::WindowToNextDesktop));
     combo->addItem(trText("Live Alt+Tab (Hold-to-Switch)", "Canlı Alt+Tab (Sürükleyerek Seç)"), static_cast<int>(GestureAction::LiveTaskSwitcher));
@@ -105,6 +112,9 @@ void ControlCenterWidget::populateActionCombo(QComboBox *combo, bool includeNati
     combo->addItem(trText("Switch to Previous Tab (Ctrl+Shift+Tab)", "Önceki Sekme (Ctrl+Shift+Tab)"), static_cast<int>(GestureAction::SwitchTabPrev));
     combo->addItem(trText("Navigate Back (Alt+Left)", "Geri Git (Alt+Sol)"), static_cast<int>(GestureAction::NavigateBack));
     combo->addItem(trText("Navigate Forward (Alt+Right)", "İleri Git (Alt+Sağ)"), static_cast<int>(GestureAction::NavigateForward));
+    combo->addItem(trText("Media Play / Pause", "Medya Oynat / Duraklat"), static_cast<int>(GestureAction::MediaPlayPause));
+    combo->addItem(trText("Media Next Track", "Sonraki Parça"), static_cast<int>(GestureAction::MediaNext));
+    combo->addItem(trText("Media Previous Track", "Önceki Parça"), static_cast<int>(GestureAction::MediaPrev));
     combo->addItem(trText("Close Active Window", "Aktif Pencereyi Kapat"), static_cast<int>(GestureAction::CloseWindow));
 }
 
@@ -123,41 +133,48 @@ void ControlCenterWidget::buildUi()
 {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(4, 4, 4, 4);
+    root->setSpacing(6);
+
+    m_conflictBanner = new QLabel(this);
+    m_conflictBanner->setWordWrap(true);
+    m_conflictBanner->setStyleSheet(QStringLiteral(
+        "QLabel { background-color: rgba(235, 168, 35, 0.18); border: 1px solid rgba(235, 168, 35, 0.65); "
+        "border-radius: 6px; padding: 6px 10px; }"));
+    m_conflictBanner->setVisible(false);
+    root->addWidget(m_conflictBanner);
 
     auto *tabs = new QTabWidget(this);
     tabs->addTab(wrapInScroll(buildProfilesTab()), trText("Profiles & Modules", "Profiller & Modüller"));
     tabs->addTab(wrapInScroll(buildTouchpadTab()), trText("Touchpad Gestures", "Dokunmatik Yüzey"));
     tabs->addTab(wrapInScroll(buildAppRulesTab()), trText("App Rules", "Uygulama Kuralları"));
     tabs->addTab(wrapInScroll(buildDesktopVisualTab()), trText("Desktop & Visuals", "Masaüstü & Görsel"));
-    tabs->addTab(wrapInScroll(buildPhysicsExtrasTab()), trText("Physics & Extras", "Fizik & Ek Modüller"));
+    tabs->addTab(wrapInScroll(buildPhysicsExtrasTab()), trText("Physics & Diagnostics", "Fizik & Tanılama"));
 
-    root->addWidget(tabs);
+    root->addWidget(tabs, 1);
 
     auto connectCheck = [this](QCheckBox *cb) {
         connect(cb, &QCheckBox::toggled, this, [this]() {
-            updateEnabledStates();
-            emitChanged();
+            onManualControlEdited();
         });
     };
     auto connectCombo = [this](QComboBox *cb) {
         connect(cb, &QComboBox::currentIndexChanged, this, [this]() {
-            updateEnabledStates();
-            emitChanged();
+            onManualControlEdited();
         });
     };
     auto connectSpin = [this](QSpinBox *sb) {
         connect(sb, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() {
-            emitChanged();
+            onManualControlEdited();
         });
     };
     auto connectDoubleSpin = [this](QDoubleSpinBox *sb) {
         connect(sb, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this]() {
-            emitChanged();
+            onManualControlEdited();
         });
     };
     auto connectEdit = [this](QLineEdit *le) {
         connect(le, &QLineEdit::textEdited, this, [this]() {
-            emitChanged();
+            onManualControlEdited();
         });
     };
 
@@ -283,7 +300,7 @@ QWidget *ControlCenterWidget::buildProfilesTab()
                "Uygulama Bazlı Kurallar (Tarayıcı ve Editörlerde Sekme Değiştir)"),
         modGroup);
     m_enableDynamicWs = new QCheckBox(
-        trText("GNOME Dynamic Workspaces (Auto-add/remove empty trailing desktop)",
+        trText("GNOME Dynamic Workspaces (Auto-add/remove empty desktops)",
                "GNOME Dinamik Çalışma Alanları (Otomatik boş masaüstü ekle/temizle)"),
         modGroup);
     m_enableSpring = new QCheckBox(
@@ -419,8 +436,8 @@ QWidget *ControlCenterWidget::buildAppRulesTab()
     auto *form = new QFormLayout(group);
 
     auto *info = new QLabel(
-        trText("When one of the apps below is focused, horizontal swiping with the selected finger count switches tabs or navigates back/forward instead of the global action.",
-               "Aşağıdaki uygulamalardan biri aktifken seçtiğin parmak sayısıyla sağa/sola kaydırmak genel aksiyon yerine sekme değiştirir veya geri/ileri gider."),
+        trText("When one of the apps below is focused (non-fullscreen), horizontal swiping with the selected finger count switches tabs or navigates back/forward instead of the global action.",
+               "Aşağıdaki uygulamalardan biri odaklıyken (tam ekran dışındayken) seçtiğin parmak sayısıyla sağa/sola kaydırmak genel aksiyon yerine sekme değiştirir veya geri/ileri gider."),
         group);
     info->setWordWrap(true);
     form->addRow(info);
@@ -441,7 +458,7 @@ QWidget *ControlCenterWidget::buildAppRulesTab()
     auto *resetBtn = new QPushButton(trText("Restore Default Browser & Editor List", "Varsayılan Tarayıcı & Editör Listesini Yükle"), group);
     connect(resetBtn, &QPushButton::clicked, this, [this]() {
         m_appRuleClasses->setText(QStringLiteral("firefox,org.mozilla.firefox,microsoft-edge,microsoft-edge-beta,chromium,google-chrome,brave-browser,vivaldi,zen,code,code-oss,codium,kate,org.kde.kate,konsole,org.kde.konsole,dolphin,org.kde.dolphin"));
-        emitChanged();
+        onManualControlEdited();
     });
     form->addRow(QString(), resetBtn);
 
@@ -461,8 +478,8 @@ QWidget *ControlCenterWidget::buildDesktopVisualTab()
     auto *dynForm = new QFormLayout(dynGroup);
 
     auto *dynInfo = new QLabel(
-        trText("Automatically keeps 1 empty workspace at the end when you open a window on the last workspace, and removes extra empty workspaces when windows close.",
-               "Son masaüstüne pencere açtığında otomatik olarak sona 1 boş masaüstü ekler; pencereler kapanınca sondaki fazla boş masaüstlerini temizler."),
+        trText("Automatically keeps 1 empty workspace at the end and cleans up empty intermediate workspaces (deferred safely while Overview/Grid is open).",
+               "Sonda her zaman 1 boş masaüstü tutar ve boşalan ara masaüstlerini otomatik temizler (Genel Bakış/Izgara açıkken sıçrama olmaması için kapanana kadar bekler)."),
         dynGroup);
     dynInfo->setWordWrap(true);
     dynForm->addRow(dynInfo);
@@ -508,8 +525,8 @@ QWidget *ControlCenterWidget::buildPhysicsExtrasTab()
     auto *feelForm = new QFormLayout(feelGroup);
 
     m_axisLock = new QCheckBox(
-        trText("Smart axis lock (prevents diagonal jitter like GNOME)",
-               "Akıllı eksen kilidi (GNOME gibi çapraz titremeyi engeller)"),
+        trText("Smart axis lock + diagonal dominance guard (prevents cross-axis jitter)",
+               "Akıllı eksen kilidi ve çapraz koruma (yatay/dikey karışmasını engeller)"),
         feelGroup);
     feelForm->addRow(m_axisLock);
 
@@ -556,11 +573,27 @@ QWidget *ControlCenterWidget::buildPhysicsExtrasTab()
 
     layout->addWidget(feelGroup);
 
-    // Optional Separate Modules (Karousel Niri Script & Dolphin Quick Preview)
+    // Live KWin Runtime Diagnostics
+    auto *diagGroup = new QGroupBox(trText("Live KWin Plugin Diagnostics", "Canlı KWin Eklenti Durumu ve Son Hareketler"), page);
+    auto *diagLay = new QVBoxLayout(diagGroup);
+    m_diagnosticsView = new QPlainTextEdit(diagGroup);
+    m_diagnosticsView->setReadOnly(true);
+    m_diagnosticsView->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_diagnosticsView->setMaximumHeight(135);
+    diagLay->addWidget(m_diagnosticsView);
+
+    auto *diagBtns = new QHBoxLayout();
+    m_refreshDiagBtn = new QPushButton(trText("Refresh Live State", "Canlı Durumu Yenile"), diagGroup);
+    connect(m_refreshDiagBtn, &QPushButton::clicked, this, &ControlCenterWidget::refreshDiagnostics);
+    diagBtns->addWidget(m_refreshDiagBtn);
+    diagBtns->addStretch();
+    diagLay->addLayout(diagBtns);
+    layout->addWidget(diagGroup);
+
+    // Optional Separate Modules
     auto *extrasGroup = new QGroupBox(trText("Separate Optional Companion Modules", "Ayrı Opsiyonel Ek Modüller (Bağımsız Kur / Aç / Kapat)"), page);
     auto *extrasLayout = new QVBoxLayout(extrasGroup);
 
-    // Karousel (Niri Scrollable Tiling)
     auto *karouselBox = new QGroupBox(trText("Niri Scrollable Tiling (Karousel KWin Script)", "Niri Kaydırılabilir Pencere Şeridi (Karousel KWin Betiği)"), extrasGroup);
     auto *karouselLay = new QVBoxLayout(karouselBox);
     auto *karouselDesc = new QLabel(
@@ -585,14 +618,13 @@ QWidget *ControlCenterWidget::buildPhysicsExtrasTab()
     kBtns->addStretch();
     karouselLay->addLayout(kBtns);
 
-    connect(m_karouselInstallBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("karousel"), QStringLiteral("kur")}); });
-    connect(m_karouselEnableBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("karousel"), QStringLiteral("ac")}); });
-    connect(m_karouselDisableBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("karousel"), QStringLiteral("kapat")}); });
-    connect(m_karouselRemoveBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("karousel"), QStringLiteral("kaldir")}); });
+    connect(m_karouselInstallBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("karousel"), QStringLiteral("kur")}, false); });
+    connect(m_karouselEnableBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("karousel"), QStringLiteral("ac")}, false); });
+    connect(m_karouselDisableBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("karousel"), QStringLiteral("kapat")}, false); });
+    connect(m_karouselRemoveBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("karousel"), QStringLiteral("kaldir")}, false); });
 
     extrasLayout->addWidget(karouselBox);
 
-    // Quick Look / Dolphin Rich Preview
     auto *qlBox = new QGroupBox(trText("Dolphin Rich File Preview (Quick Look Support)", "Dolphin Zengin Dosya Önizleme (Quick Look Desteği)"), extrasGroup);
     auto *qlLay = new QVBoxLayout(qlBox);
     auto *qlDesc = new QLabel(
@@ -607,16 +639,30 @@ QWidget *ControlCenterWidget::buildPhysicsExtrasTab()
 
     auto *qlBtns = new QHBoxLayout();
     m_quickLookInstallBtn = new QPushButton(trText("Install & Enable Previews", "Önizleme Desteğini Kur & Aç"), qlBox);
-    qlBtns->addWidget(m_quickLookInstallBtn);
+    qlBtns->addWidget(qlBtns ? m_quickLookInstallBtn : m_quickLookInstallBtn);
     qlBtns->addStretch();
     qlLay->addLayout(qlBtns);
 
-    connect(m_quickLookInstallBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("onizleme"), QStringLiteral("kur")}); });
+    connect(m_quickLookInstallBtn, &QPushButton::clicked, this, [this]() { runExtraCommand({QStringLiteral("ekler"), QStringLiteral("onizleme"), QStringLiteral("kur")}, true); });
 
     extrasLayout->addWidget(qlBox);
     layout->addWidget(extrasGroup);
     layout->addStretch();
     return page;
+}
+
+void ControlCenterWidget::onManualControlEdited()
+{
+    if (m_loading) {
+        return;
+    }
+    if (m_activePreset != QStringLiteral("custom")) {
+        m_activePreset = QStringLiteral("custom");
+        m_presetStatusLabel->setText(trText("Active profile: CUSTOM (modified)", "Aktif profil: ÖZEL (kişiselleştirildi)"));
+    }
+    updateEnabledStates();
+    updateConflictWarnings();
+    emitChanged();
 }
 
 void ControlCenterWidget::applyPreset(const QString &presetId)
@@ -640,6 +686,7 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
 
         m_enableHold->setChecked(false);
         m_holdFingers->setValue(3);
+        m_holdDurationMs->setValue(420);
         setComboValue(m_holdAction, static_cast<int>(GestureAction::AppLauncher));
 
         m_enablePinch->setChecked(true);
@@ -661,7 +708,7 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
 
         m_enableHold->setChecked(true);
         m_holdFingers->setValue(3);
-        m_holdDurationMs->setValue(350);
+        m_holdDurationMs->setValue(420);
         setComboValue(m_holdAction, static_cast<int>(GestureAction::KRunner));
 
         m_enablePinch->setChecked(true);
@@ -700,7 +747,7 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
 
         m_enableHold->setChecked(true);
         m_holdFingers->setValue(3);
-        m_holdDurationMs->setValue(350);
+        m_holdDurationMs->setValue(420);
         setComboValue(m_holdAction, static_cast<int>(GestureAction::KRunner));
 
         m_enablePinch->setChecked(true);
@@ -712,8 +759,9 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         m_enableSpring->setChecked(true);
     }
 
-    m_presetStatusLabel->setText(trText("Selected profile: ", "Seçili profil: ") + presetId.toUpper() + trText(" (click Apply/Save to activate)", " (etkinleştirmek için Uygula/Tamam'a tıkla)"));
+    m_presetStatusLabel->setText(trText("Selected profile: ", "Seçili profil: ") + presetId.toUpper() + trText(" (click Apply/OK to activate)", " (etkinleştirmek için Uygula/Tamam'a tıkla)"));
     updateEnabledStates();
+    updateConflictWarnings();
     m_loading = false;
     emitChanged();
 }
@@ -760,8 +808,89 @@ void ControlCenterWidget::updateEnabledStates()
     m_axisLockThreshold->setEnabled(m_axisLock->isChecked());
 }
 
+void ControlCenterWidget::updateConflictWarnings()
+{
+    QStringList warnings;
+
+    if (m_enableAppRules->isChecked()
+        && comboValue(m_appRuleMode) != static_cast<int>(AppRuleMode::Disabled)
+        && m_appRuleFingers->value() == 3
+        && m_enableThreeFinger->isChecked()) {
+        warnings << trText(
+            "3-Finger App Rules override 3-finger horizontal desktop switching when a browser/editor is focused. Using 4 fingers for App Rules avoids this.",
+            "Uygulama kuralı 3 parmağa ayarlı: tarayıcı/editör odaklıyken 3 parmak yatay masaüstü geçişi yerine sekme değiştirilir (çakışmaması için 4 parmak önerilir).");
+    }
+
+    if (m_enableAppRules->isChecked()
+        && comboValue(m_appRuleMode) != static_cast<int>(AppRuleMode::Disabled)
+        && m_appRuleFingers->value() == 4
+        && m_enableFourFinger->isChecked()
+        && comboValue(m_fourFingerHorizMode) != 0) {
+        warnings << trText(
+            "4-Finger Horizontal Live Mode takes priority over 4-Finger App Rules. Set 4-finger horizontal mode to 'Custom' if you want per-app tab rules.",
+            "4 parmak yatay canlı modu (Alt+Tab/Ses/Parlaklık) açıkken 4 parmak Uygulama Kurallarının önüne geçer.");
+    }
+
+    if (m_enableHold->isChecked() && m_holdDurationMs->value() < 300) {
+        warnings << trText(
+            "Hold duration below 300 ms may trigger quickly when resting fingers briefly (380–450 ms is recommended).",
+            "300 ms altındaki Basılı Tutma süresi parmakları kısa dinlendirirken erken tetiklenebilir (380–450 ms önerilir).");
+    }
+
+    if (m_karouselActive && m_enableFourFinger->isChecked() && comboValue(m_fourFingerHorizMode) == 0) {
+        const int leftAct = comboValue(m_fourFingerLeft);
+        const int rightAct = comboValue(m_fourFingerRight);
+        if (leftAct == static_cast<int>(GestureAction::QuickTileLeft)
+            || rightAct == static_cast<int>(GestureAction::QuickTileRight)) {
+            warnings << trText(
+                "Karousel scrollable tiling is active: Quick Tile Left/Right on 4-finger swipe may fight Karousel's column management.",
+                "Karousel kaydırılabilir şerit betiği aktif: 4 parmak Sola/Sağa Yasla aksiyonu Karousel sütun düzeniyle çakışabilir.");
+        }
+    }
+
+    if (warnings.isEmpty()) {
+        m_conflictBanner->setVisible(false);
+    } else {
+        m_conflictBanner->setText(QStringLiteral("⚠️ ") + warnings.join(QStringLiteral("\n⚠️ ")));
+        m_conflictBanner->setVisible(true);
+    }
+}
+
+void ControlCenterWidget::refreshDiagnostics()
+{
+    if (!m_diagnosticsView) {
+        return;
+    }
+
+    QDBusMessage msg = QDBusMessage::createMethodCall(
+        QStringLiteral("org.kde.KWin"),
+        QStringLiteral("/Effects"),
+        QStringLiteral("org.kde.kwin.Effects"),
+        QStringLiteral("debug"));
+    msg << QStringLiteral("gnome_gestures") << QString();
+
+    QDBusReply<QString> reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, 1200);
+    if (reply.isValid() && !reply.value().trimmed().isEmpty()) {
+        QString text = reply.value().trimmed();
+        if (!text.contains(QStringLiteral("v2.4"))) {
+            text.prepend(trText(
+                "[NOTE] An older gnome_gestures.so is still in KWin memory. Log out and back in once to load v2.4.\n\n",
+                "[NOT] KWin belleğinde hâlâ önceki .so sürümü çalışıyor. v2.4 düzeltmelerinin devreye girmesi için bir kez oturumu kapatıp açın.\n\n"));
+        }
+        m_diagnosticsView->setPlainText(text);
+    } else {
+        m_diagnosticsView->setPlainText(trText(
+            "gnome_gestures effect is not currently loaded in KWin (or session restart needed).",
+            "gnome_gestures eklentisi şu an KWin içinde yüklü değil (veya oturumu kapatıp açmanız gerekiyor)."));
+    }
+}
+
 void ControlCenterWidget::refreshExtrasStatus()
 {
+    auto kwinCfg = KSharedConfig::openConfig(QStringLiteral("kwinrc"));
+    m_karouselActive = kwinCfg->group(QStringLiteral("Plugins")).readEntry(QStringLiteral("karouselEnabled"), false);
+    updateConflictWarnings();
+
     const QString cli = findCliBinary();
     if (cli.isEmpty()) {
         m_karouselStatus->setText(trText("Status: CLI not installed yet", "Durum: CLI henüz kurulmamış"));
@@ -785,7 +914,7 @@ void ControlCenterWidget::refreshExtrasStatus()
     m_quickLookStatus->setText(trText("Status: ", "Durum: ") + (qStatus.isEmpty() ? trText("Not checked", "Kontrol edilmedi") : qStatus));
 }
 
-void ControlCenterWidget::runExtraCommand(const QStringList &args)
+void ControlCenterWidget::runExtraCommand(const QStringList &args, bool isQuickLook)
 {
     const QString cli = findCliBinary();
     if (cli.isEmpty()) {
@@ -796,7 +925,11 @@ void ControlCenterWidget::runExtraCommand(const QStringList &args)
         proc->deleteLater();
         refreshExtrasStatus();
     });
-    m_karouselStatus->setText(trText("Working...", "İşlem yapılıyor..."));
+    if (isQuickLook) {
+        m_quickLookStatus->setText(trText("Working...", "İşlem yapılıyor..."));
+    } else {
+        m_karouselStatus->setText(trText("Working...", "İşlem yapılıyor..."));
+    }
     proc->start(cli, args);
 }
 
@@ -850,7 +983,8 @@ void ControlCenterWidget::load()
     m_dynMinDesktops->setValue(GnomeGesturesConfig::dynamicMinDesktops());
     m_dynMaxDesktops->setValue(GnomeGesturesConfig::dynamicMaxDesktops());
 
-    m_enableSpring->setChecked(GnomeGesturesConfig::enableSpringAnimations());
+    m_loadedSpringState = GnomeGesturesConfig::enableSpringAnimations();
+    m_enableSpring->setChecked(m_loadedSpringState);
     m_springDurationMs->setValue(GnomeGesturesConfig::springDurationMs());
     m_springOvershoot->setValue(GnomeGesturesConfig::springOvershoot());
 
@@ -865,6 +999,7 @@ void ControlCenterWidget::load()
     m_invertHorizontal->setChecked(GnomeGesturesConfig::invertHorizontal());
 
     updateEnabledStates();
+    updateConflictWarnings();
     m_loading = false;
 }
 
@@ -903,7 +1038,8 @@ void ControlCenterWidget::save()
     GnomeGesturesConfig::setDynamicMinDesktops(m_dynMinDesktops->value());
     GnomeGesturesConfig::setDynamicMaxDesktops(m_dynMaxDesktops->value());
 
-    GnomeGesturesConfig::setEnableSpringAnimations(m_enableSpring->isChecked());
+    const bool springOn = m_enableSpring->isChecked();
+    GnomeGesturesConfig::setEnableSpringAnimations(springOn);
     GnomeGesturesConfig::setSpringDurationMs(m_springDurationMs->value());
     GnomeGesturesConfig::setSpringOvershoot(m_springOvershoot->value());
 
@@ -919,20 +1055,22 @@ void ControlCenterWidget::save()
 
     GnomeGesturesConfig::self()->save();
 
-    // Prevent built-in KWin 'scale' open-window effect from fighting our SpringAnimator
-    const bool springOn = m_enableSpring->isChecked();
-    auto kwinCfg = KSharedConfig::openConfig(QStringLiteral("kwinrc"));
-    KConfigGroup pluginsGrp = kwinCfg->group(QStringLiteral("Plugins"));
-    pluginsGrp.writeEntry(QStringLiteral("scaleEnabled"), !springOn);
-    kwinCfg->sync();
+    // Only touch KWin's built-in 'scale' effect when SpringAnimations is turned on or explicitly toggled off
+    if (springOn || m_loadedSpringState != springOn) {
+        auto kwinCfg = KSharedConfig::openConfig(QStringLiteral("kwinrc"));
+        KConfigGroup pluginsGrp = kwinCfg->group(QStringLiteral("Plugins"));
+        pluginsGrp.writeEntry(QStringLiteral("scaleEnabled"), !springOn);
+        kwinCfg->sync();
 
-    QDBusMessage toggleScale = QDBusMessage::createMethodCall(
-        QStringLiteral("org.kde.KWin"),
-        QStringLiteral("/Effects"),
-        QStringLiteral("org.kde.kwin.Effects"),
-        springOn ? QStringLiteral("unloadEffect") : QStringLiteral("loadEffect"));
-    toggleScale << QStringLiteral("scale");
-    QDBusConnection::sessionBus().asyncCall(toggleScale);
+        QDBusMessage toggleScale = QDBusMessage::createMethodCall(
+            QStringLiteral("org.kde.KWin"),
+            QStringLiteral("/Effects"),
+            QStringLiteral("org.kde.kwin.Effects"),
+            springOn ? QStringLiteral("unloadEffect") : QStringLiteral("loadEffect"));
+        toggleScale << QStringLiteral("scale");
+        QDBusConnection::sessionBus().asyncCall(toggleScale);
+        m_loadedSpringState = springOn;
+    }
 
     QDBusMessage msg = QDBusMessage::createMethodCall(
         QStringLiteral("org.kde.KWin"),
@@ -941,6 +1079,8 @@ void ControlCenterWidget::save()
         QStringLiteral("reconfigureEffect"));
     msg << QStringLiteral("gnome_gestures");
     QDBusConnection::sessionBus().asyncCall(msg);
+
+    refreshDiagnostics();
 }
 
 void ControlCenterWidget::defaults()

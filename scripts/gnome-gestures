@@ -344,6 +344,11 @@ cmd_kur() {
         auto_deps="false"
     fi
 
+    local was_loaded="false"
+    if is_effect_loaded; then
+        was_loaded="true"
+    fi
+
     build_and_install_user "$auto_deps"
     ensure_system_symlinks_and_env
     install_cli_and_watcher
@@ -352,13 +357,16 @@ cmd_kur() {
 
     echo ""
     echo "==> GNOME Touchpad Gestures başarıyla kuruldu! (KWin: $(get_kwin_full_ver))"
-    if is_effect_loaded; then
+    if [[ "$was_loaded" == "true" ]]; then
+        echo "    ÖNEMLİ: Eklenti zaten bellekte yüklü olduğu için yeni sürümün (.so) devreye girmesi"
+        echo "            adına bir kez oturumu kapatıp açman (Çıkış -> Giriş) gerekir."
+    elif is_effect_loaded; then
         echo "    Durum: KWin içinde AKTİF ve hemen kullanıma hazır!"
     else
         echo "    Not: Yeni eklentinin KWin tarafından tanınması için bir kez oturumu kapatıp açman gerekebilir."
     fi
-    echo "    Ayarlar: Sistem Ayarları -> Masaüstü Efektleri -> GNOME Touchpad Gestures"
-    echo "    CLI    : gnome-gestures durum | guncelle | ayarlar | kaldir"
+    echo "    Ayarlar: Uygulama Menüsü -> GNOME Touchpad Kontrol Merkezi (veya: gnome-gestures ayarlar)"
+    echo "    CLI    : gnome-gestures durum | debug | guncelle | ayarlar | kaldir"
 }
 
 cmd_guncelle() {

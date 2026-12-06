@@ -113,6 +113,7 @@ void GnomeGesturesFilter::resetPinchState()
     m_pinchState = PinchState::Idle;
     m_origPinchFingers = 0;
     m_lastPinchScale = 1.0;
+    m_pinchSentDy = 0.0;
     m_pinchBeginTime = std::chrono::microseconds{0};
     m_pendingPinchAction = GestureAction::None;
     m_customPinchTriggered = false;
@@ -280,6 +281,21 @@ void GnomeGesturesFilter::forwardPinchCancel(std::chrono::microseconds time)
     in->processFilters(&InputEventFilter::pinchGestureCancelled, &ev);
 }
 
+InputDevice *GnomeGesturesFilter::findKeyboardDevice() const
+{
+    auto *in = input();
+    if (!in) {
+        return nullptr;
+    }
+    const auto devs = in->devices();
+    for (InputDevice *dev : devs) {
+        if (dev && dev->isKeyboard()) {
+            return dev;
+        }
+    }
+    return nullptr;
+}
+
 void GnomeGesturesFilter::sendKey(uint32_t linuxKeyCode, bool pressed)
 {
     auto *in = input();
@@ -289,7 +305,8 @@ void GnomeGesturesFilter::sendKey(uint32_t linuxKeyCode, bool pressed)
     in->keyboard()->processKey(
         linuxKeyCode,
         pressed ? KeyboardKeyState::Pressed : KeyboardKeyState::Released,
-        nowMicros());
+        nowMicros(),
+        findKeyboardDevice());
 }
 
 void GnomeGesturesFilter::sendKeyCombo(uint32_t modifier1, uint32_t modifier2, uint32_t key)
@@ -459,10 +476,9 @@ void GnomeGesturesFilter::resolveBufferedSwipe(std::chrono::microseconds time)
     const bool isRight = m_settings.invertHorizontal ? (m_accumDelta.x() < 0.0) : (m_accumDelta.x() > 0.0);
     const bool isUp = m_settings.invertVertical ? (m_accumDelta.y() > 0.0) : (m_accumDelta.y() < 0.0);
 
-    // Per-application horizontal override (skip if 4-finger horizontal is dedicated to live volume/brightness slider)
-    const bool fourHorizIsSlider = (m_origSwipeFingers == 4 && m_settings.enableFourFingerGestures
-                                    && (m_settings.fourFingerHorizontalMode == 3 || m_settings.fourFingerHorizontalMode == 4));
-    if (isHorizontal && !fourHorizIsSlider && m_origSwipeFingers == m_settings.appRuleFingers && activeWindowMatchesAppRule()) {
+    // Per-application horizontal override (never shadow dedicated 4-finger Live modes: Alt+Tab, TabSwitch, Brightness, Volume)
+    const bool fourHorizIsLiveMode = (m_origSwipeFingers == 4 && m_settings.enableFourFingerGestures && m_settings.fourFingerHorizontalMode != 0);
+    if (isHorizontal && !fourHorizIsLiveMode && m_origSwipeFingers == m_settings.appRuleFingers && activeWindowMatchesAppRule()) {
         if (m_settings.appRuleHorizontalMode == AppRuleMode::SwitchTabs) {
             m_swipeState = SwipeState::LiveTabSwitch;
             m_lockedAxis = Axis::Horizontal;
@@ -643,7 +659,10 @@ bool GnomeGesturesFilter::swipeGestureUpdate(PointerSwipeGestureUpdateEvent *eve
     case SwipeState::Buffering: {
         m_accumDelta += event->delta;
         const qreal dist = std::hypot(m_accumDelta.x(), m_accumDelta.y());
-        if (dist >= m_settings.axisLockThreshold) {
+        const qreal deadzone = (m_holdTracking && m_origSwipeFingers == m_settings.holdFingers)
+            ? std::max<qreal>(m_settings.axisLockThreshold, 14.0)
+            : m_settings.axisLockThreshold;
+        if (dist >= deadzone) {
             resolveBufferedSwipe(event->time);
         }
         return true;
@@ -815,12 +834,14 @@ void GnomeGesturesFilter::resolveBufferedPinch(qreal scale, qreal angleDelta, co
 
     const bool isPinchIn = (scale < 1.0);
     const bool overviewOpen = isOverviewActive();
+    constexpr qreal kPinchToSwipeGain = 950.0;
 
     // If Overview is currently open, pinching out smoothly closes Overview 1:1
     if (!isPinchIn && overviewOpen) {
         m_pinchState = PinchState::ForwardNativeSwipe;
         forwardSwipeBegin(4, m_pinchBeginTime);
-        const qreal dy = (scale - 1.0) * 480.0;
+        const qreal dy = (scale - 1.0) * kPinchToSwipeGain;
+        m_pinchSentDy = dy;
         forwardSwipeUpdate(QPointF(0.0, dy), time);
         m_lastPinchScale = scale;
         return;
@@ -832,10 +853,11 @@ void GnomeGesturesFilter::resolveBufferedPinch(qreal scale, qreal angleDelta, co
 
     if (action == GestureAction::NativeOverview1to1 || action == GestureAction::NativeGrid1to1) {
         // Map pinch scale directly into KWin's reliable 1:1 4-finger vertical Overview swipe:
-        // scale < 1.0 (pinch in) => negative dy (swipe up => open Overview 1:1)
+        // scale < 1.0 (pinch in) => negative dy (swipe up => open Overview 1:1; threshold is 200px)
         m_pinchState = PinchState::ForwardNativeSwipe;
         forwardSwipeBegin(4, m_pinchBeginTime);
-        const qreal dy = (scale - 1.0) * 480.0;
+        const qreal dy = (scale - 1.0) * kPinchToSwipeGain;
+        m_pinchSentDy = dy;
         forwardSwipeUpdate(QPointF(0.0, dy), time);
         m_lastPinchScale = scale;
         return;
@@ -867,9 +889,11 @@ bool GnomeGesturesFilter::pinchGestureUpdate(PointerPinchGestureUpdateEvent *eve
     }
 
     case PinchState::ForwardNativeSwipe: {
+        constexpr qreal kPinchToSwipeGain = 950.0;
         const qreal deltaScale = event->scale - m_lastPinchScale;
         m_lastPinchScale = event->scale;
-        const qreal dy = deltaScale * 480.0;
+        const qreal dy = deltaScale * kPinchToSwipeGain;
+        m_pinchSentDy += dy;
         forwardSwipeUpdate(QPointF(0.0, dy), event->time);
         return true;
     }
@@ -903,6 +927,11 @@ bool GnomeGesturesFilter::pinchGestureEnd(PointerPinchGestureEndEvent *event)
     }
 
     if (state == PinchState::ForwardNativeSwipe) {
+        // Ensure a deliberate pinch (>14% scale change) crosses KWin's 200px commit threshold
+        if (std::abs(m_lastPinchScale - 1.0) >= 0.14 && std::abs(m_pinchSentDy) < 220.0) {
+            const qreal sign = (m_lastPinchScale < 1.0) ? -1.0 : 1.0;
+            forwardSwipeUpdate(QPointF(0.0, sign * (220.0 - std::abs(m_pinchSentDy))), event->time);
+        }
         forwardSwipeEnd(event->time);
     }
 
@@ -973,15 +1002,22 @@ void GnomeGesturesFilter::invokeKWinShortcut(const QString &actionName)
 
 void GnomeGesturesFilter::invokeAppLauncher()
 {
+    auto sendLauncher = []() {
+        QDBusMessage msg = QDBusMessage::createMethodCall(
+            QStringLiteral("org.kde.plasmashell"),
+            QStringLiteral("/PlasmaShell"),
+            QStringLiteral("org.kde.PlasmaShell"),
+            QStringLiteral("activateLauncherMenu"));
+        QDBusConnection::sessionBus().asyncCall(msg);
+    };
+
     if (isOverviewActive()) {
         invokeKWinShortcut(QStringLiteral("Overview"));
+        // Wait briefly for Overview to release its fullscreen input grab before opening AppGrid/Launcher
+        QTimer::singleShot(220, sendLauncher);
+        return;
     }
-    QDBusMessage msg = QDBusMessage::createMethodCall(
-        QStringLiteral("org.kde.plasmashell"),
-        QStringLiteral("/PlasmaShell"),
-        QStringLiteral("org.kde.PlasmaShell"),
-        QStringLiteral("activateLauncherMenu"));
-    QDBusConnection::sessionBus().asyncCall(msg);
+    sendLauncher();
 }
 
 void GnomeGesturesFilter::invokeKRunner()

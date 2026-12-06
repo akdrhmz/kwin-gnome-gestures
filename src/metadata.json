@@ -6,14 +6,14 @@
             }
         ],
         "Category": "Window Management",
-        "Description": "Unified KWin Wayland Control Center: GNOME/macOS/Win11 1:1 touchpad gestures, live Alt+Tab & volume sliders, per-app rules, dynamic workspaces, spring animations, and optional auto-tiling",
-        "Description[tr]": "KWin Wayland Tek Kontrol Merkezi: GNOME/macOS/Win11 1:1 dokunmatik yüzey hareketleri, canlı Alt+Tab ve ses sürgüsü, uygulama kuralları, dinamik çalışma alanları, yaylı animasyonlar ve opsiyonel pencere döşeme",
+        "Description": "Unified KWin Wayland Control Center: GNOME/macOS/Win11 1:1 touchpad gestures, live Alt+Tab, volume & brightness sliders, dynamic workspaces, and spring animations",
+        "Description[tr]": "KWin Wayland Tek Kontrol Merkezi: GNOME/macOS/Win11 1:1 dokunmatik yüzey hareketleri, canlı Alt+Tab, ses ve parlaklık sürgüsü, dinamik çalışma alanları ve yaylı animasyonlar",
         "EnabledByDefault": true,
         "Icon": "input-touchpad",
         "License": "GPL-2.0-or-later",
         "Name": "GNOME Touchpad Gestures",
         "Name[tr]": "GNOME Dokunmatik Yüzey Hareketleri",
-        "Version": "2.1.0"
+        "Version": "2.2.0"
     },
     "X-KDE-ConfigModule": "kwin_gnome_gestures_config"
 }

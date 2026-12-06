@@ -61,7 +61,6 @@ private:
     QCheckBox *m_enableAppRules = nullptr;
     QCheckBox *m_enableDynamicWs = nullptr;
     QCheckBox *m_enableSpring = nullptr;
-    QCheckBox *m_enableTiling = nullptr;
 
     // 3-Finger
     QComboBox *m_overviewSecondUp = nullptr;
@@ -97,12 +96,6 @@ private:
     // Spring Animations
     QSpinBox *m_springDurationMs = nullptr;
     QDoubleSpinBox *m_springOvershoot = nullptr;
-
-    // Auto-Tiling
-    QComboBox *m_tilingLayout = nullptr;
-    QSpinBox *m_tilingGap = nullptr;
-    QDoubleSpinBox *m_tilingMasterRatio = nullptr;
-    QLineEdit *m_tilingExcluded = nullptr;
 
     // Physics
     QCheckBox *m_axisLock = nullptr;

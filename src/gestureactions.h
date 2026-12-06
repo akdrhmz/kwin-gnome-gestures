@@ -40,9 +40,4 @@ enum class AppRuleMode : int {
     BackForward = 2,
 };
 
-enum class TilingLayoutMode : int {
-    MasterStack = 0,
-    HorizontalStrip = 1,
-};
-
 } // namespace KWin

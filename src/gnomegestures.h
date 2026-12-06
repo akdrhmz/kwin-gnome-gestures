@@ -11,7 +11,6 @@
 namespace KWin
 {
 
-class AutoTiler;
 class DynamicWorkspaces;
 class GnomeGesturesFilter;
 class SpringAnimator;
@@ -41,7 +40,6 @@ private:
     std::unique_ptr<GnomeGesturesFilter> m_filter;
     std::unique_ptr<DynamicWorkspaces> m_dynamicWorkspaces;
     std::unique_ptr<SpringAnimator> m_springAnimator;
-    std::unique_ptr<AutoTiler> m_autoTiler;
 };
 
 } // namespace KWin

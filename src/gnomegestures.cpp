@@ -3,7 +3,6 @@
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 #include "gnomegestures.h"
-#include "autotiler.h"
 #include "dynamicworkspaces.h"
 #include "gesturefilter.h"
 #include "gnomegesturesconfig.h"
@@ -40,8 +39,7 @@ GnomeGesturesEffect::GnomeGesturesEffect()
     : Effect()
     , m_filter(std::make_unique<GnomeGesturesFilter>())
     , m_dynamicWorkspaces(std::make_unique<DynamicWorkspaces>(this))
-    , m_springAnimator(std::make_unique<SpringAnimator>(this))
-    , m_autoTiler(std::make_unique<AutoTiler>(this))
+    , m_springAnimator(std::make_unique<SpringAnimator>(this, this))
 {
     loadSettings();
 
@@ -128,15 +126,6 @@ void GnomeGesturesEffect::loadSettings()
             GnomeGesturesConfig::enableSpringAnimations(),
             GnomeGesturesConfig::springDurationMs(),
             GnomeGesturesConfig::springOvershoot());
-    }
-
-    if (m_autoTiler) {
-        m_autoTiler->configure(
-            GnomeGesturesConfig::enableAutoTiling(),
-            static_cast<TilingLayoutMode>(GnomeGesturesConfig::tilingLayout()),
-            GnomeGesturesConfig::tilingGap(),
-            GnomeGesturesConfig::tilingMasterRatio(),
-            parseClassList(GnomeGesturesConfig::tilingExcludedClasses()));
     }
 }
 

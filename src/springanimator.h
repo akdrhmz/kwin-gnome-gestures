@@ -20,7 +20,7 @@ class SpringAnimator final : public QObject
     Q_OBJECT
 
 public:
-    explicit SpringAnimator(QObject *parent = nullptr);
+    explicit SpringAnimator(Effect *ownerEffect, QObject *parent = nullptr);
     ~SpringAnimator() override = default;
 
     void configure(bool enabled, int durationMs, qreal overshoot);
@@ -42,6 +42,7 @@ private:
     bool shouldAnimate(EffectWindow *w) const;
     qreal evaluateSpringScale(qreal t) const;
 
+    Effect *m_ownerEffect = nullptr;
     bool m_enabled = false;
     bool m_connected = false;
     int m_durationMs = 280;

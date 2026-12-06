@@ -14,8 +14,9 @@
 namespace KWin
 {
 
-SpringAnimator::SpringAnimator(QObject *parent)
+SpringAnimator::SpringAnimator(Effect *ownerEffect, QObject *parent)
     : QObject(parent)
+    , m_ownerEffect(ownerEffect)
 {
 }
 
@@ -92,6 +93,14 @@ void SpringAnimator::startAnimation(EffectWindow *w)
     if (!shouldAnimate(w)) {
         return;
     }
+    // Respect windows already grabbed by another open-animation effect, and claim grab to avoid double-scaling
+    const QVariant existingGrab = w->data(WindowAddedGrabRole);
+    if (existingGrab.isValid() && existingGrab.value<void *>() != static_cast<void *>(m_ownerEffect)) {
+        return;
+    }
+    if (m_ownerEffect) {
+        w->setData(WindowAddedGrabRole, QVariant::fromValue(static_cast<void *>(m_ownerEffect)));
+    }
     AnimState state;
     state.timer.start();
     state.progress = 0.0;
@@ -125,6 +134,9 @@ void SpringAnimator::prePaintScreen(ScreenPrePaintData &data)
         const qreal elapsed = static_cast<qreal>(it.value().timer.elapsed());
         it.value().progress = std::clamp(elapsed / duration, 0.0, 1.0);
         if (it.value().progress >= 1.0) {
+            if (it.key() && m_ownerEffect && it.key()->data(WindowAddedGrabRole).value<void *>() == static_cast<void *>(m_ownerEffect)) {
+                it.key()->setData(WindowAddedGrabRole, QVariant());
+            }
             it = m_animations.erase(it);
         } else {
             ++it;

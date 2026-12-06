@@ -135,6 +135,7 @@ private:
     void invokeKRunner();
 
     // Keyboard & Live Gesture helpers
+    InputDevice *findKeyboardDevice() const;
     void sendKey(uint32_t linuxKeyCode, bool pressed);
     void sendKeyCombo(uint32_t modifier1, uint32_t modifier2, uint32_t key);
     void beginLiveAltTab(bool forward);
@@ -169,6 +170,7 @@ private:
     PinchState m_pinchState = PinchState::Idle;
     int m_origPinchFingers = 0;
     qreal m_lastPinchScale = 1.0;
+    qreal m_pinchSentDy = 0.0;
     std::chrono::microseconds m_pinchBeginTime{0};
     GestureAction m_pendingPinchAction = GestureAction::None;
     bool m_customPinchTriggered = false;

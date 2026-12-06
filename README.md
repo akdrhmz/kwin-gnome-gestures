@@ -1,4 +1,4 @@
-# KWin GNOME Touchpad Gestures & Kontrol Merkezi (`v2.0`)
+# KWin GNOME Touchpad Gestures & Kontrol Merkezi (`v2.2`)
 
 KDE Plasma 6 (**Wayland**) için **tek çatı altında**, dağınık eklenti kalabalığı olmadan çalışan yerel **KWin C++ eklentisi**, **5 sekmeli Kontrol Merkezi (`gnome-gestures-center`)**, **Sistem Ayarları (KCM) modülü** ve **şifresiz otomatik KWin güncelleme izleyicisi**.
 
@@ -31,7 +31,7 @@ Hem **Uygulama Menüsü → GNOME Touchpad Kontrol Merkezi** (bağımsız `gnome
 - **GNOME 40+ Akışı:** 3 parmak 1:1 Genel Bakış / Izgara / Sanal Masaüstü + Dinamik Çalışma Alanları + 4 parmak pencere yönetimi + 3 parmak Hold (Başlatıcı).
 - **macOS Trackpad:** 3 parmak Genel Bakış/Masaüstü + 3 parmak Kıstırma (içe Overview, dışa Masaüstü) + 3 parmak Hold (KRunner/Spotlight) + 4 parmak Canlı Ses Sürgüsü & Canlı Alt+Tab + Yaylı Animasyonlar.
 - **Windows 11 Precision:** 3 parmak Genel Bakış / Masaüstünü Göster + Canlı Alt+Tab (Hold-to-Switch) + 4 parmak pencere yönetimi.
-- **Güç Kullanıcısı (Tam Paket):** GNOME 1:1 + Dinamik Çalışma Alanları + Yaylı Animasyonlar + Canlı Ses Sürgüsü + Canlı Alt+Tab + Tarayıcı Sekme Kuralları + Hold KRunner.
+- **Güç Kullanıcısı (Ses + Parlaklık):** GNOME 1:1 + Dinamik Çalışma Alanları + Yaylı Animasyonlar + 4 parmak dikey **Canlı Ses** + 4 parmak yatay **Canlı Parlaklık** + 3 parmak Kıstırma.
 
 ### 2. Dokunmatik Yüzey Hareketleri
 - **3 Parmak GNOME 1:1 Akışı:**
@@ -49,8 +49,9 @@ Hem **Uygulama Menüsü → GNOME Touchpad Kontrol Merkezi** (bağımsız `gnome
 
 ### 4. Masaüstü & Görsel Modüller *(Hepsi Ayrı Aç/Kapa)*
 - **GNOME Dinamik Çalışma Alanları:** Son masaüstüne pencere açınca otomatik 1 boş masaüstü ekler; pencereler kapanınca sondaki fazla boş masaüstlerini temizler (min/max masaüstü ayarlı).
-- **Yaylı (Spring) Pencere Animasyonları (Hyprland Tarzı):** Pencereler açılırken/geri gelirken hafif elastik yay fiziği uygular (boşta %0 CPU/GPU; süre ve yaylanma şiddeti ayarlı).
-- **Akıllı Pencere Döşeme (Opsiyonel — varsayılan kapalı):** Aktif masaüstündeki pencereleri estetik kenar boşluklarıyla (`gap`) otomatik düzenler: **Ana Pencere + Yığın (COSMIC/Hyprland)** veya **Yatay Sütun Şeridi (Niri Tarzı)**. Dışlanan uygulamalar (hesap makinesi, ayarlar vb.) serbest kalır.
+- **Yaylı (Spring) Pencere Animasyonları (Hyprland Tarzı):** Pencereler açılırken/geri gelirken hafif elastik yay fiziği uygular (KWin'in yerleşik efektleriyle çakışmaz, boşta %0 CPU/GPU).
+
+*(Not: Pencere döşeme isteyenler için çakışmasız, tam özellikli **Karousel (Niri)** KWin betiği 5. sekmedeki Ayrı Ek Modüller bölümünden tek tıkla kurulup açılıp kapatılabilir.)*
 
 ### 5. Fizik & Ayrı Opsiyonel Ek Modüller
 - **GNOME Fiziği:** Akıllı eksen kilidi (çapraz titremeyi engeller), dikey/yatay 1:1 hassasiyet çarpanı, sürgü adım mesafesi ve yön çevirme.

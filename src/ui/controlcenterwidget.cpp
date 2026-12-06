@@ -165,7 +165,6 @@ void ControlCenterWidget::buildUi()
     connectCheck(m_enableAppRules);
     connectCheck(m_enableDynamicWs);
     connectCheck(m_enableSpring);
-    connectCheck(m_enableTiling);
     connectCheck(m_axisLock);
     connectCheck(m_invertVertical);
     connectCheck(m_invertHorizontal);
@@ -183,7 +182,6 @@ void ControlCenterWidget::buildUi()
     connectCombo(m_pinchIn);
     connectCombo(m_pinchOut);
     connectCombo(m_appRuleMode);
-    connectCombo(m_tilingLayout);
 
     connectSpin(m_holdFingers);
     connectSpin(m_holdDurationMs);
@@ -191,10 +189,8 @@ void ControlCenterWidget::buildUi()
     connectSpin(m_dynMinDesktops);
     connectSpin(m_dynMaxDesktops);
     connectSpin(m_springDurationMs);
-    connectSpin(m_tilingGap);
 
     connectDoubleSpin(m_springOvershoot);
-    connectDoubleSpin(m_tilingMasterRatio);
     connectDoubleSpin(m_axisLockThreshold);
     connectDoubleSpin(m_verticalSensitivity);
     connectDoubleSpin(m_horizontalSensitivity);
@@ -203,7 +199,6 @@ void ControlCenterWidget::buildUi()
     connectDoubleSpin(m_sliderStepDistance);
 
     connectEdit(m_appRuleClasses);
-    connectEdit(m_tilingExcluded);
 }
 
 QWidget *ControlCenterWidget::buildProfilesTab()
@@ -249,9 +244,9 @@ QWidget *ControlCenterWidget::buildProfilesTab()
                         "3 parmak Genel Bakış ve Masaüstünü Göster + Canlı Alt+Tab + 4 parmak pencere kontrolü"),
                  QStringLiteral("win11"));
     addPresetBtn(1, 1,
-                 trText("Power User (All-In)", "Güç Kullanıcısı (Tam Paket)"),
-                 trText("GNOME 1:1 + Dynamic Workspaces + Spring Animations + Live Volume + Browser Tab Rules + Hold KRunner",
-                        "GNOME 1:1 + Dinamik Çalışma Alanları + Yaylı Animasyonlar + Canlı Ses + Tarayıcı Sekme Kuralları + Hold KRunner"),
+                 trText("Power User (Volume + Brightness)", "Güç Kullanıcısı (Ses + Parlaklık)"),
+                 trText("GNOME 1:1 + Dynamic Workspaces + Spring Animations + 4-finger Live Volume & Brightness + Pinch",
+                        "GNOME 1:1 + Dinamik Çalışma Alanları + Yaylı Animasyonlar + 4 parmak Canlı Ses (dikey) & Parlaklık (yatay) + Kıstırma"),
                  QStringLiteral("power"));
 
     presetLayout->addLayout(btnGrid);
@@ -292,10 +287,6 @@ QWidget *ControlCenterWidget::buildProfilesTab()
         trText("Hyprland-Style Spring Window Animations (Elastic pop-in physics)",
                "Yaylı (Spring) Pencere Animasyonları (Açılışta hafif elastik fizik)"),
         modGroup);
-    m_enableTiling = new QCheckBox(
-        trText("Smart Auto-Tiling (COSMIC Master+Stack or Niri Horizontal Columns)",
-               "Akıllı Pencere Döşeme (COSMIC Master+Stack veya Niri Yatay Sütunlar — opsiyonel)"),
-        modGroup);
 
     modLayout->addWidget(m_enableThreeFinger);
     modLayout->addWidget(m_enableFourFinger);
@@ -304,7 +295,6 @@ QWidget *ControlCenterWidget::buildProfilesTab()
     modLayout->addWidget(m_enableAppRules);
     modLayout->addWidget(m_enableDynamicWs);
     modLayout->addWidget(m_enableSpring);
-    modLayout->addWidget(m_enableTiling);
 
     layout->addWidget(modGroup);
     layout->addStretch();
@@ -501,37 +491,6 @@ QWidget *ControlCenterWidget::buildDesktopVisualTab()
     springForm->addRow(trText("Spring bounce factor:", "Yaylanma şiddeti:"), m_springOvershoot);
 
     layout->addWidget(springGroup);
-
-    // Auto-Tiling
-    auto *tileGroup = new QGroupBox(trText("Smart Auto-Tiling (Optional Module)", "Akıllı Pencere Döşeme (Opsiyonel Modül)"), page);
-    auto *tileForm = new QFormLayout(tileGroup);
-
-    auto *tileInfo = new QLabel(
-        trText("Toggle on/off from the Profiles & Modules tab. Arranges normal windows on the current workspace with clean gaps.",
-               "Profiller & Modüller sekmesinden istediğin zaman açıp kapatabilirsin. Aktif masaüstündeki pencereleri temiz kenar boşluklarıyla otomatik yerleştirir."),
-        tileGroup);
-    tileInfo->setWordWrap(true);
-    tileForm->addRow(tileInfo);
-
-    m_tilingLayout = new QComboBox(tileGroup);
-    m_tilingLayout->addItem(trText("Master + Stack (COSMIC / Hyprland)", "Ana Pencere + Yığın (COSMIC / Hyprland)"), static_cast<int>(TilingLayoutMode::MasterStack));
-    m_tilingLayout->addItem(trText("Horizontal Columns (Niri Strip)", "Yatay Sütun Şeridi (Niri Tarzı)"), static_cast<int>(TilingLayoutMode::HorizontalStrip));
-    tileForm->addRow(trText("Layout style:", "Yerleşim düzeni:"), m_tilingLayout);
-
-    m_tilingGap = new QSpinBox(tileGroup);
-    m_tilingGap->setRange(0, 40);
-    m_tilingGap->setSuffix(QStringLiteral(" px"));
-    tileForm->addRow(trText("Window gap:", "Pencere boşluğu (gap):"), m_tilingGap);
-
-    m_tilingMasterRatio = new QDoubleSpinBox(tileGroup);
-    m_tilingMasterRatio->setRange(0.35, 0.75);
-    m_tilingMasterRatio->setSingleStep(0.05);
-    tileForm->addRow(trText("Master width ratio:", "Ana pencere genişlik oranı:"), m_tilingMasterRatio);
-
-    m_tilingExcluded = new QLineEdit(tileGroup);
-    tileForm->addRow(trText("Excluded window classes:", "Dışlanan uygulamalar:"), m_tilingExcluded);
-
-    layout->addWidget(tileGroup);
     layout->addStretch();
     return page;
 }
@@ -676,7 +635,7 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         setComboValue(m_fourFingerLeft, static_cast<int>(GestureAction::QuickTileLeft));
         setComboValue(m_fourFingerRight, static_cast<int>(GestureAction::QuickTileRight));
 
-        m_enableHold->setChecked(true);
+        m_enableHold->setChecked(false);
         m_holdFingers->setValue(3);
         setComboValue(m_holdAction, static_cast<int>(GestureAction::AppLauncher));
 
@@ -684,6 +643,7 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         setComboValue(m_pinchIn, static_cast<int>(GestureAction::NativeOverview1to1));
         setComboValue(m_pinchOut, static_cast<int>(GestureAction::ShowDesktop));
 
+        m_enableAppRules->setChecked(false);
         m_enableDynamicWs->setChecked(true);
         m_enableSpring->setChecked(false);
     } else if (presetId == QStringLiteral("macos")) {
@@ -696,7 +656,7 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         setComboValue(m_fourFingerVertMode, 1); // Live Volume Slider
         setComboValue(m_fourFingerHorizMode, 1); // Live Alt+Tab
 
-        m_enableHold->setChecked(true);
+        m_enableHold->setChecked(false);
         m_holdFingers->setValue(3);
         setComboValue(m_holdAction, static_cast<int>(GestureAction::KRunner));
 
@@ -704,10 +664,7 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         setComboValue(m_pinchIn, static_cast<int>(GestureAction::NativeOverview1to1));
         setComboValue(m_pinchOut, static_cast<int>(GestureAction::ShowDesktop));
 
-        m_enableAppRules->setChecked(true);
-        m_appRuleFingers->setValue(4);
-        setComboValue(m_appRuleMode, static_cast<int>(AppRuleMode::SwitchTabs));
-
+        m_enableAppRules->setChecked(false);
         m_enableDynamicWs->setChecked(false);
         m_enableSpring->setChecked(true);
     } else if (presetId == QStringLiteral("win11")) {
@@ -722,11 +679,9 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         setComboValue(m_fourFingerDown, static_cast<int>(GestureAction::RestoreOrMinimize));
         setComboValue(m_fourFingerHorizMode, 1); // Live Alt+Tab
 
-        m_enableHold->setChecked(true);
-        m_holdFingers->setValue(3);
-        setComboValue(m_holdAction, static_cast<int>(GestureAction::KRunner));
-
+        m_enableHold->setChecked(false);
         m_enablePinch->setChecked(false);
+        m_enableAppRules->setChecked(false);
         m_enableDynamicWs->setChecked(false);
         m_enableSpring->setChecked(false);
     } else if (presetId == QStringLiteral("power")) {
@@ -737,9 +692,9 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
 
         m_enableFourFinger->setChecked(true);
         setComboValue(m_fourFingerVertMode, 1); // Live Volume Slider
-        setComboValue(m_fourFingerHorizMode, 1); // Live Alt+Tab
+        setComboValue(m_fourFingerHorizMode, 3); // Live Brightness Slider
 
-        m_enableHold->setChecked(true);
+        m_enableHold->setChecked(false);
         m_holdFingers->setValue(3);
         setComboValue(m_holdAction, static_cast<int>(GestureAction::KRunner));
 
@@ -747,10 +702,7 @@ void ControlCenterWidget::applyPreset(const QString &presetId)
         setComboValue(m_pinchIn, static_cast<int>(GestureAction::NativeOverview1to1));
         setComboValue(m_pinchOut, static_cast<int>(GestureAction::ShowDesktop));
 
-        m_enableAppRules->setChecked(true);
-        m_appRuleFingers->setValue(4);
-        setComboValue(m_appRuleMode, static_cast<int>(AppRuleMode::SwitchTabs));
-
+        m_enableAppRules->setChecked(false);
         m_enableDynamicWs->setChecked(true);
         m_enableSpring->setChecked(true);
     }
@@ -799,12 +751,6 @@ void ControlCenterWidget::updateEnabledStates()
     const bool spring = m_enableSpring->isChecked();
     m_springDurationMs->setEnabled(spring);
     m_springOvershoot->setEnabled(spring);
-
-    const bool tile = m_enableTiling->isChecked();
-    m_tilingLayout->setEnabled(tile);
-    m_tilingGap->setEnabled(tile);
-    m_tilingMasterRatio->setEnabled(tile && comboValue(m_tilingLayout) == static_cast<int>(TilingLayoutMode::MasterStack));
-    m_tilingExcluded->setEnabled(tile);
 
     m_axisLockThreshold->setEnabled(m_axisLock->isChecked());
 }
@@ -899,12 +845,6 @@ void ControlCenterWidget::load()
     m_springDurationMs->setValue(GnomeGesturesConfig::springDurationMs());
     m_springOvershoot->setValue(GnomeGesturesConfig::springOvershoot());
 
-    m_enableTiling->setChecked(GnomeGesturesConfig::enableAutoTiling());
-    setComboValue(m_tilingLayout, GnomeGesturesConfig::tilingLayout());
-    m_tilingGap->setValue(GnomeGesturesConfig::tilingGap());
-    m_tilingMasterRatio->setValue(GnomeGesturesConfig::tilingMasterRatio());
-    m_tilingExcluded->setText(GnomeGesturesConfig::tilingExcludedClasses());
-
     m_axisLock->setChecked(GnomeGesturesConfig::axisLockEnabled());
     m_axisLockThreshold->setValue(GnomeGesturesConfig::axisLockThreshold());
     m_verticalSensitivity->setValue(GnomeGesturesConfig::verticalSensitivity());
@@ -957,12 +897,6 @@ void ControlCenterWidget::save()
     GnomeGesturesConfig::setEnableSpringAnimations(m_enableSpring->isChecked());
     GnomeGesturesConfig::setSpringDurationMs(m_springDurationMs->value());
     GnomeGesturesConfig::setSpringOvershoot(m_springOvershoot->value());
-
-    GnomeGesturesConfig::setEnableAutoTiling(m_enableTiling->isChecked());
-    GnomeGesturesConfig::setTilingLayout(comboValue(m_tilingLayout));
-    GnomeGesturesConfig::setTilingGap(m_tilingGap->value());
-    GnomeGesturesConfig::setTilingMasterRatio(m_tilingMasterRatio->value());
-    GnomeGesturesConfig::setTilingExcludedClasses(m_tilingExcluded->text());
 
     GnomeGesturesConfig::setAxisLockEnabled(m_axisLock->isChecked());
     GnomeGesturesConfig::setAxisLockThreshold(m_axisLockThreshold->value());
